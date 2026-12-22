@@ -15,5 +15,6 @@ CITIES = {
         ],
         "magicbricks": {"city": "3327", "pg_slug": "bangalore"},
         "nobroker": {"city_slug": "bangalore"},
+        "squareyards": {"city_slug": "bangalore"},
     },
 }
