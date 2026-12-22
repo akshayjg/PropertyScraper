@@ -13,6 +13,8 @@ from scraper.scrub import scrub_json, scrub_text
 
 log = logging.getLogger(__name__)
 
+BLOCK_STATUSES = (401, 403, 406, 429, 451)
+BLOCK_PAGE_MARKERS = ("Request Blocked", "detected suspicious activity")  # specific: a listing text must not trip these
 CAPTCHA_MARKERS = ("g-recaptcha", "h-captcha", "cf-turnstile", "captcha-delivery", "px-captcha",
                    "/cdn-cgi/challenge-platform")
 SILENT_CHALLENGE_MARKERS = ("Just a moment...", "_abck", "Checking your browser")
@@ -29,9 +31,9 @@ class RobotsDisallowed(Blocked):
 
 
 def classify_response(status: int, body: str) -> str:
-    if status in (403, 429):
+    if status in BLOCK_STATUSES:
         return "blocked"
-    if any(m in body for m in CAPTCHA_MARKERS):
+    if any(m in body for m in CAPTCHA_MARKERS) or any(m in body for m in BLOCK_PAGE_MARKERS):
         return "blocked"
     if status in (200, 503) and any(m in body for m in SILENT_CHALLENGE_MARKERS):
         return "challenge"

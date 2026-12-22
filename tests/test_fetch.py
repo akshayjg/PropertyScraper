@@ -70,3 +70,10 @@ def test_robots_404_means_allow_all(tmp_path):
     s = FakeSession([FakeResp(404, "nope"), FakeResp(200, "{}")])
     f = Fetcher("mb", "https://x.com", data_dir=str(tmp_path), sleep=lambda x: None, session=s)
     assert f.get("https://x.com/a").status_code == 200
+
+def test_block_pages_with_other_status_codes_are_blocked():
+    assert classify_response(406, "<title>Security Alert</title> Request Blocked") == "blocked"
+    assert classify_response(401, "") == "blocked"
+    assert classify_response(451, "") == "blocked"
+    assert classify_response(200, "<h1>Request Blocked</h1> Our security system detected suspicious activity") == "blocked"
+    assert classify_response(404, "not found") == "ok"
