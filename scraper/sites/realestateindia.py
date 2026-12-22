@@ -13,6 +13,7 @@ from scraper.models import DEPTH_PAGES, Listing, Page, SearchQuery
 from scraper.scrub import scrub_text
 
 NAME = "realestateindia"
+PERSON_SELECTORS = (".prop-agent-details",)  # page parts with agent/owner names: dropped from saved debug pages
 LABEL = "RealEstateIndia"
 BASE_URL = "https://www.realestateindia.com"
 SUPPORTS = {"rent": ("flat", "house_villa", "pg_room"), "buy": ("flat", "house_villa")}

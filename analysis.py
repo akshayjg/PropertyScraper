@@ -4,6 +4,8 @@ import re
 import statistics
 from collections import defaultdict
 
+import geo
+
 MIN_COMPARABLES = 5
 OUTLIER_LOW, OUTLIER_HIGH = 0.25, 4.0  # a value this far from the median is probably junk, not a deal
 FLATLIKE = {"flat", "builder_floor", "house_villa"}
@@ -88,12 +90,6 @@ def _close(a, b, tol) -> bool:
     return bool(a) and bool(b) and abs(a - b) <= tol * max(a, b)
 
 
-def _metres(a, b) -> float:
-    lat1, lng1, lat2, lng2 = map(math.radians, (a[0], a[1], b[0], b[1]))
-    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lng2 - lng1) / 2) ** 2
-    return 6371000 * 2 * math.asin(math.sqrt(h))
-
-
 def _same_flat(a, b, shared_points) -> bool:
     if a.get("area_basis") != b.get("area_basis") or not _close(_area(a), _area(b), AREA_TOL):
         return False
@@ -105,7 +101,7 @@ def _same_flat(a, b, shared_points) -> bool:
     pts = [(r.get("lat"), r.get("lng")) for r in (a, b)]
     if any(None in p for p in pts) or any((round(p[0], 4), round(p[1], 4)) in shared_points for p in pts):
         return False  # no point, or a locality-centre point shared by many listings
-    return _metres(*pts) <= NEAR_M
+    return geo.km(*pts[0], *pts[1]) * 1000 <= NEAR_M
 
 
 def add_groups(rows, city_localities) -> None:

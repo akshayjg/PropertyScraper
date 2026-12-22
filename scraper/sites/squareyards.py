@@ -14,6 +14,7 @@ from scraper.cities import CITIES
 from scraper.models import DEPTH_PAGES, Listing, Page, SearchQuery
 
 NAME = "squareyards"
+PERSON_SELECTORS = (".listing-footer",)  # page parts with agent/owner names: dropped from saved debug pages
 LABEL = "Square Yards"
 BASE_URL = "https://www.squareyards.com"
 SUPPORTS = {"buy": ("flat", "builder_floor", "house_villa", "plot"),

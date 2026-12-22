@@ -28,3 +28,13 @@ def test_scrub_text_blanks_personal_html_attributes_but_keeps_property_name():
 def test_scrub_text_keeps_html_attribute_quotes_intact():
     assert scrub_text('<img src="https://x.com/y.jpg" alt="a">') == '<img src="[removed]" alt="a">'
     assert scrub_text("<a onclick=\"go('https://x.com/p','')\">") == "<a onclick=\"go('[removed]','')\">"
+
+def test_scrub_html_drops_person_blocks():
+    from scraper.scrub import scrub_html
+    h = '<div class="card"><p>2 BHK, Rs 40,000</p><div class="listing-footer"><span>Ravi Kumar</span></div></div>'
+    out = scrub_html(h, (".listing-footer",))
+    assert "Ravi Kumar" not in out and "2 BHK" in out
+
+def test_phone_scrub_leaves_decimals_and_ids_alone():
+    out = scrub_text("lat 12.9381768059 lng 77.6194470000, id 87344041, call 9845012345")
+    assert "12.9381768059" in out and "77.6194470000" in out and "87344041" in out and "9845012345" not in out

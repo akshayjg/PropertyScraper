@@ -41,7 +41,7 @@ def _run_site(mod, query, job_id, conn, lock, fetcher, data_dir) -> str:
                     listing = mod.parse(rec, query)
                 except Exception as e:  # layout/field change: keep the record for debugging, carry on
                     log.warning("%s page %s: parse failed (%s)", mod.NAME, page_no, e)
-                    save_raw(data_dir, mod.NAME, f"parse_fail_p{page_no}", rec)
+                    save_raw(data_dir, mod.NAME, f"parse_fail_p{page_no}", rec, getattr(mod, "PERSON_SELECTORS", ()))
                     continue
                 with lock:
                     new += db.upsert_listing(conn, listing, _now())
@@ -56,7 +56,7 @@ def _run_site(mod, query, job_id, conn, lock, fetcher, data_dir) -> str:
                 warned, empty_run = True, empty_run + 1
                 log.warning("%s page %s: 0 listings parsed, site reports %s - layout change or soft block?",
                             mod.NAME, page_no, page.total)
-                save_raw(data_dir, mod.NAME, "zero_results", page.raw)
+                save_raw(data_dir, mod.NAME, "zero_results", page.raw, getattr(mod, "PERSON_SELECTORS", ()))
                 if empty_run >= MAX_EMPTY_PAGES:  # one empty area in a city walk is fine; a run of them is not
                     stop = f"{MAX_EMPTY_PAGES} empty pages in a row"
             else:

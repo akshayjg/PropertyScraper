@@ -110,3 +110,11 @@ def test_saved_searches_and_settings(tmp_path):
     assert db.saved_searches(c) == []
     db.set_setting(c, "telegram_chat_id", "123")
     assert db.get_settings(c) == {"telegram_chat_id": "123"}
+
+def test_schema_setup_runs_once_per_database_file(tmp_path):
+    import sqlite3
+    p = str(tmp_path / "t.db")
+    db.connect(p)
+    raw = sqlite3.connect(p); raw.execute("DROP TABLE settings"); raw.commit(); raw.close()
+    c = db.connect(p)          # same file, same process: setup is skipped
+    assert c.execute("select count(*) from sqlite_master where name='settings'").fetchone()[0] == 0

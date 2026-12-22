@@ -16,6 +16,7 @@ from scraper.scrub import scrub_text
 log = logging.getLogger(__name__)
 
 NAME = "commonfloor"
+PERSON_SELECTORS = (".infownertext",)  # page parts with agent/owner names: dropped from saved debug pages
 LABEL = "CommonFloor"
 BASE_URL = "https://www.commonfloor.com"
 SUPPORTS = {"buy": ("flat", "builder_floor", "house_villa", "plot"), "rent": ("flat", "builder_floor", "house_villa")}

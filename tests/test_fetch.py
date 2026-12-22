@@ -115,3 +115,10 @@ def test_post_is_paced_robots_checked_and_block_detected(tmp_path):
         f.post("https://x.com/private/x", json={})
     with pytest.raises(Blocked):
         f.post("https://x.com/api/search", json={})
+
+def test_post_with_form_data(tmp_path):
+    class S(FakeSession):
+        def post(self, url, data=None, timeout=None): self.calls.append(("POST", url, data)); return self.resps.pop(0)
+    s = S([FakeResp(200, "ok")])
+    f = Fetcher("r", "https://x.com", data_dir=str(tmp_path), sleep=lambda x: None, session=s, robots_text="")
+    assert f.post("https://x.com/search", data={"q": "a"}).text == "ok" and s.calls[0] == ("POST", "https://x.com/search", {"q": "a"})

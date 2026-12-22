@@ -10,7 +10,6 @@ from datetime import datetime
 
 from selectolax.lexbor import LexborHTMLParser
 
-from scraper.fetch import Blocked, classify_response
 from scraper.scrub import scrub_text
 
 NAME = "rera"
@@ -34,25 +33,11 @@ COMPANY = re.compile(r"\b(limited|ltd|pvt|private|llp|llc|inc|corporation|corp|c
 # -----------------------------------------------------------------------------------------------
 
 
-def _post(fetcher, url, data):
-    """One POST through the fetcher's session, under its lock and pacing (Fetcher itself only does GET)."""
-    with fetcher._lock:
-        fetcher._check_robots(url, None)
-        fetcher._wait()
-        try:
-            resp = fetcher.session.post(url, data=data, timeout=45)
-        finally:
-            fetcher._mark()
-    kind = classify_response(resp.status_code, resp.text)
-    if kind != "ok":
-        raise Blocked("challenge" if kind == "challenge" else f"HTTP {resp.status_code} / captcha")
-    if resp.status_code != 200:  # no retries: one failed lookup is cheap to repeat by hand
-        raise RuntimeError(f"{NAME}: HTTP {resp.status_code}")
-    return resp
-
-
 def _search(fetcher, project: str) -> str:
-    return _post(fetcher, SEARCH_URL, dict(FORM, project=project)).text
+    resp = fetcher.post(SEARCH_URL, data=dict(FORM, project=project))  # paced, robots-checked, blocks raise
+    if resp.status_code != 200:  # no retries beyond the fetcher's: one failed lookup is cheap to repeat by hand
+        raise RuntimeError(f"{NAME}: HTTP {resp.status_code}")
+    return resp.text
 
 
 def _str(x):

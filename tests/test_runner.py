@@ -190,3 +190,17 @@ def test_repeating_pages_stop_instead_of_looping(tmp_path):
     p, c, j = setup(tmp_path, site)
     run(j, p, tmp_path, site)
     assert c.execute("select max(page) from job_progress where job_id=?", (j,)).fetchone()[0] == 2
+
+def test_debug_dumps_drop_person_blocks(tmp_path):
+    site = fake_site([["bad"]])
+    site.PERSON_SELECTORS = (".agent",)
+    orig = site.iter_pages
+    def iter_pages(q, f, start, locality=None):
+        for n, page in orig(q, f, start, locality):
+            page.raw = '<html><body><div class="agent">Ravi Kumar</div><p>listing</p></body></html>'
+            yield n, page
+    site.iter_pages = iter_pages
+    p, c, j = setup(tmp_path, site)
+    run(j, p, tmp_path, site)
+    dumps = [f.read_text(encoding="utf-8") for f in (tmp_path / "raw" / "fake").iterdir() if "zero_results" in f.name]
+    assert dumps and all("Ravi Kumar" not in d and "listing" in d for d in dumps)

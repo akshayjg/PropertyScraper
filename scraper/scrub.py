@@ -4,7 +4,8 @@ import re
 _URL = re.compile(r"""https?://[^\s"'<>]+""", re.I)
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 # Indian mobiles (+91 / 0 prefix, optional separators) and landlines like 080 2345 6789
-_PHONE = re.compile(r"(?:\+?91[\s-]?|\b0)?(?:[6-9]\d{4}[\s-]?\d{5}\b|\d{2,4}[\s-]\d{3,4}[\s-]\d{4}\b)")
+# (?<![\d.]) keeps decimals such as coordinates (12.9381768059) and parts of longer ids intact
+_PHONE = re.compile(r"(?<![\d.])(?:\+?91[\s-]?|\b0)?(?:[6-9]\d{4}[\s-]?\d{5}\b|\d{2,4}[\s-]\d{3,4}[\s-]\d{4}\b)(?!\.\d)")
 
 # HTML attributes that carry people (advertiser name, owner id, masked numbers); data-pgname is the property
 _ATTR = re.compile(r"""(\s([\w-]*(?:name|owner|adv|mobile|phone|email|contact|masked|claim|uuid)[\w-]*)=)(["'])(.*?)\3""", re.I)
@@ -38,3 +39,15 @@ def scrub_json(o):
     if isinstance(o, str):
         return scrub_text(o)
     return o
+
+
+def scrub_html(html, person_selectors=()):
+    """Remove page parts that hold people (agent name blocks), then scrub_text. For saved debug pages."""
+    if person_selectors:
+        from selectolax.lexbor import LexborHTMLParser
+        tree = LexborHTMLParser(html)
+        for sel in person_selectors:
+            for node in tree.css(sel):
+                node.decompose()
+        html = tree.html or ""
+    return scrub_text(html)

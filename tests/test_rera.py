@@ -85,8 +85,8 @@ def test_captcha_stops(tmp_path):
         rera._search(fetcher(FakeSession('<div class="g-recaptcha"></div>'), tmp_path), "x")
 
 
-def test_http_error_is_not_retried(tmp_path):
-    s = FakeSession("oops", "oops", status=500)
+def test_server_error_follows_the_fetcher_retry_policy(tmp_path):
+    s = FakeSession("oops", "oops", "oops", status=500)
     with pytest.raises(RuntimeError):
         rera._search(fetcher(s, tmp_path), "x")
-    assert len(s.posts) == 1
+    assert len(s.posts) == 3      # same as every site: two retries on a 5xx, then give up

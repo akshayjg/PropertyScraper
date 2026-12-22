@@ -1,5 +1,6 @@
 """SQLite storage: listings (upserted), price history, jobs, resume progress, site health."""
 import json
+import os
 import sqlite3
 from dataclasses import asdict, fields
 from datetime import datetime, timezone
@@ -36,16 +37,28 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+_READY = set()  # database files already set up by this process (keyed by path and creation time)
+
+
 def connect(path: str) -> sqlite3.Connection:
     conn = sqlite3.connect(path, check_same_thread=False, timeout=30)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.executescript(SCHEMA)
-    have = {r[1] for r in conn.execute("PRAGMA table_info(listings)")}
-    for col in LISTING_COLS:  # databases from older versions get new Listing fields added
-        if col not in have:
-            conn.execute(f"ALTER TABLE listings ADD COLUMN {col}")
-    conn.commit()
+    try:
+        stamp = (os.path.abspath(path), os.stat(path).st_ctime_ns)
+    except OSError:
+        stamp = None
+    if stamp is None or stamp not in _READY:  # set up once per file, not on every request
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.executescript(SCHEMA)
+        have = {r[1] for r in conn.execute("PRAGMA table_info(listings)")}
+        for col in LISTING_COLS:  # databases from older versions get new Listing fields added
+            if col not in have:
+                conn.execute(f"ALTER TABLE listings ADD COLUMN {col}")
+        conn.commit()
+        try:
+            _READY.add((os.path.abspath(path), os.stat(path).st_ctime_ns))
+        except OSError:
+            pass
     return conn
 
 
@@ -146,8 +159,7 @@ def query_listings(conn, *, city, mode, property_type=None, bhk=(), localities=(
         where.append("l.price_inr >= ?"); args.append(budget_min)
     if sites:
         where.append(f"l.portal IN ({','.join('?' * len(sites))})"); args += list(sites)
-    sql = (f"SELECT l.*, (SELECT count(*) FROM price_history p WHERE p.portal=l.portal AND p.listing_id=l.listing_id)"
-           f" AS price_history_count, (SELECT p.price_inr FROM price_history p WHERE p.portal=l.portal AND"
+    sql = (f"SELECT l.*, (SELECT p.price_inr FROM price_history p WHERE p.portal=l.portal AND"
            f" p.listing_id=l.listing_id ORDER BY p.seen_at DESC, p.rowid DESC LIMIT 1 OFFSET 1) AS prev_price"
            f", s.starred, s.status, s.note FROM listings l LEFT JOIN shortlist s"
            f" ON s.portal=l.portal AND s.listing_id=l.listing_id"

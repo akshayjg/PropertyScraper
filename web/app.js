@@ -330,33 +330,50 @@ async function openDetail(k) {
   panel.focus();
   $("#detail-close").addEventListener("click", closeDetail);
   $("#detail-star").addEventListener("click", async (e) => {
-    const on = e.currentTarget.getAttribute("aria-pressed") !== "true";
-    await setShortlist(k, { starred: on });
-    e.currentTarget.setAttribute("aria-pressed", String(on));
-    e.currentTarget.textContent = on ? "Starred" : "Add to shortlist";
+    const btn = e.currentTarget;
+    const on = btn.getAttribute("aria-pressed") !== "true";
+    if (!(await setShortlist(k, { starred: on }))) return;
+    btn.setAttribute("aria-pressed", String(on));
+    btn.textContent = on ? "Starred" : "Add to shortlist";
   });
   $("#detail-save-note").addEventListener("click", async () => {
-    await setShortlist(k, { note: $("#detail-note").value, status: $("#detail-status").value });
-    $("#note-msg").textContent = "Saved.";
+    const saved = await setShortlist(k, { note: $("#detail-note").value, status: $("#detail-status").value });
+    $("#note-msg").textContent = saved ? "Saved." : "Not saved.";
   });
   $("#rera-btn")?.addEventListener("click", () => checkRera(d.project_name));
 }
 
+// metro stations: fetched once per city from OpenStreetMap, then cached on disk by the app
+const metroAsked = new Set();
+function loadMetro(city) {
+  if (metroAsked.has(city)) return;
+  metroAsked.add(city);
+  fetch("/api/metro", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ city }) })
+    .then((r) => { if (r.ok) loadListings(); else metroAsked.delete(city); })
+    .catch(() => metroAsked.delete(city));
+}
+
 async function setShortlist(k, body) {
   const [portal, id] = k.split(/\/(.*)/s);
-  await fetch(`/api/shortlist/${encodeURIComponent(portal)}/${encodeURIComponent(id)}`,
-    { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  let ok = false;
+  try {
+    const res = await fetch(`/api/shortlist/${encodeURIComponent(portal)}/${encodeURIComponent(id)}`,
+      { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    ok = res.ok;
+  } catch { /* app not reachable */ }
+  if (!ok) { window.alert("Couldn't save that. Is the app still running? Your change was not stored."); return false; }
   const row = state.listings.find((l) => key(l) === k);
   if (row) Object.assign(row, body.starred != null ? { starred: body.starred ? 1 : 0 } : {}, body.note != null ? { note: body.note } : {},
     body.status != null ? { status: body.status } : {});
   renderListings();
+  return true;
 }
 
 async function checkRera(name) {
   const box = $("#rera-box");
   box.innerHTML = `<p class="muted">Checking RERA… this can take up to a minute.</p>`;
   try {
-    const res = await fetch(`/api/rera?project=${encodeURIComponent(name)}`);
+    const res = await fetch("/api/rera", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project: name }) });
     if (!res.ok) throw new Error();
     const rows = await res.json();
     box.innerHTML = rows.length ? `<ul class="history">${rows.map((r) => `<li><span>${esc(r.project_name)}<br><small class="muted">${esc(r.registration_no)} · ${esc(r.promoter || "")}</small></span>
@@ -528,13 +545,12 @@ async function boot() {
   refreshAvailability();
   initMap();
   loadSettings().catch(() => {});
-  // metro stations: fetched once per city from OpenStreetMap, then cached on disk by the app
-  fetch(`/api/metro?city=${encodeURIComponent($("#city").value)}`).then((r) => r.ok && loadListings()).catch(() => {});
+  loadMetro($("#city").value);
 
   let debounce;
   const changed = () => { state.fit = true; refreshAvailability(); clearTimeout(debounce); debounce = setTimeout(loadListings, 250); };
   $("#search").addEventListener("change", (e) => {
-    if (e.target.id === "city") { renderLocalities(); state.map.setView(state.meta.cities[e.target.value].center, 12); }
+    if (e.target.id === "city") { renderLocalities(); state.map.setView(state.meta.cities[e.target.value].center, 12); loadMetro(e.target.value); }
     if (e.target.closest("#loc-list")) updateLocSummary();
     changed();
   });

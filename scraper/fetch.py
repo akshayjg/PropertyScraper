@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 from scraper.robots import RobotsRules
-from scraper.scrub import scrub_json, scrub_text
+from scraper.scrub import scrub_html, scrub_json, scrub_text
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ def classify_response(status: int, body: str) -> str:
     return "ok"
 
 
-def save_raw(data_dir, site, label, content) -> Path:
+def save_raw(data_dir, site, label, content, person_selectors=()) -> Path:
     d = Path(data_dir) / "raw" / site
     d.mkdir(parents=True, exist_ok=True)
     if isinstance(content, str):
@@ -54,7 +54,7 @@ def save_raw(data_dir, site, label, content) -> Path:
         p.write_text(json.dumps(scrub_json(content), ensure_ascii=False), encoding="utf-8")
     else:
         p = d / f"{stamp}_{label}.html"
-        p.write_text(scrub_text(str(content)), encoding="utf-8")
+        p.write_text(scrub_html(str(content), person_selectors), encoding="utf-8")
     return p
 
 
@@ -122,11 +122,11 @@ class Fetcher:
     def get(self, url, *, params=None, headers=None):
         return self._request("get", url, params=params, headers=headers)
 
-    def post(self, url, *, json=None, headers=None):
-        """For sites whose public pages load listings with a robots-allowed POST; same pacing and block rules as get()."""
-        return self._request("post", url, json=json, headers=headers)
+    def post(self, url, *, json=None, data=None, headers=None):
+        """For pages that load listings with a robots-allowed POST (JSON or form); same pacing and block rules as get()."""
+        return self._request("post", url, json=json, data=data, headers=headers)
 
-    def _request(self, method, url, *, params=None, headers=None, json=None):
+    def _request(self, method, url, *, params=None, headers=None, json=None, data=None):
         with self._lock:
             self._check_robots(url, params)
             backoff = 1
@@ -134,7 +134,8 @@ class Fetcher:
                 self._wait()
                 try:
                     if method == "post":
-                        resp = self.session.post(url, json=json, headers=headers, timeout=45)
+                        extra = {k: v for k, v in (("json", json), ("data", data), ("headers", headers)) if v is not None}
+                        resp = self.session.post(url, timeout=45, **extra)
                     else:
                         resp = self.session.get(url, params=params, headers=headers, timeout=45)
                 except Exception as e:  # network error

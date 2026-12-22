@@ -6,7 +6,7 @@ from scraper.models import Listing
 
 def client(tmp_path, spawned):
     p = str(tmp_path / "t.db"); db.connect(p)
-    return TestClient(create_app(p, spawn=lambda j, d: spawned.append(j))), p
+    return TestClient(create_app(p, spawn=lambda j, d: spawned.append(j)), base_url="http://127.0.0.1"), p
 
 BODY = {"city": "bengaluru", "mode": "rent", "property_type": "flat", "bhk": [1],
         "localities": ["Koramangala"], "depth": "quick", "refresh": "full", "sites": ["magicbricks"]}
@@ -68,7 +68,7 @@ def test_listings_budget_filter_detail_and_csv(tmp_path):
     c, p = client(tmp_path, [])
     seed(p)
     rows = c.get("/api/listings", params={"city": "bengaluru", "mode": "rent", "budget_max": 50000}).json()
-    assert [r["listing_id"] for r in rows] == ["1"] and rows[0]["price_history_count"] == 1
+    assert [r["listing_id"] for r in rows] == ["1"]
     rows = c.get("/api/listings", params=[("city", "bengaluru"), ("mode", "rent"), ("bhk", 1), ("bhk", 2),
                                           ("localities", "koramangala"), ("sites", "magicbricks")]).json()
     assert len(rows) == 2
@@ -173,7 +173,7 @@ def test_listings_include_age_yield_and_paperwork(tmp_path):
 def client2(tmp_path, **kw):
     p = str(tmp_path / "t.db"); db.connect(p)
     spawned = []
-    return TestClient(create_app(p, spawn=lambda j, d: spawned.append(j), **kw)), p, spawned
+    return TestClient(create_app(p, spawn=lambda j, d: spawned.append(j), **kw), base_url="http://127.0.0.1"), p, spawned
 
 def seed_one(p, **kw):
     base = dict(portal="magicbricks", listing_id="1", url="u", mode="rent", city="bengaluru", property_type="flat",
@@ -234,14 +234,14 @@ def test_rera_lookup_cached(tmp_path):
     def lookup(name):
         calls.append(name); return [{"registration_no": "PRM/KA/RERA/1", "project_name": name, "status": "Approved"}]
     c, p, _ = client2(tmp_path, rera_lookup=lookup)
-    assert c.get("/api/rera", params={"project": "Embassy Glade"}).json()[0]["registration_no"] == "PRM/KA/RERA/1"
-    c.get("/api/rera", params={"project": "embassy glade "})
+    assert c.post("/api/rera", json={"project": "Embassy Glade"}).json()[0]["registration_no"] == "PRM/KA/RERA/1"
+    c.post("/api/rera", json={"project": "embassy glade "})
     assert calls == ["Embassy Glade"]
 
 def test_metro_route_reports_unreachable_service(tmp_path):
     def down(url): raise OSError("unreachable")
     c, p, _ = client2(tmp_path, geo_get=down)
-    r = c.get("/api/metro", params={"city": "bengaluru"})
+    r = c.post("/api/metro", json={"city": "bengaluru"})
     assert r.status_code == 502 and "metro" in r.json()["detail"].lower()
 
 def test_meta_lists_sites_per_city_and_rejects_unsupported_city_site(tmp_path, monkeypatch):
@@ -262,11 +262,11 @@ def test_rera_lookups_run_one_at_a_time_and_errors_are_502_not_cached(tmp_path):
         active[0] += 1; peak[0] = max(peak[0], active[0]); time.sleep(0.2); active[0] -= 1
         return []
     c, p, _ = client2(tmp_path, rera_lookup=lookup)
-    ts = [threading.Thread(target=lambda n=n: c.get("/api/rera", params={"project": n})) for n in ("A", "B")]
+    ts = [threading.Thread(target=lambda n=n: c.post("/api/rera", json={"project": n})) for n in ("A", "B")]
     [t.start() for t in ts]; [t.join() for t in ts]
     assert peak[0] == 1
-    assert c.get("/api/rera", params={"project": "Broken"}).status_code == 502
-    c.get("/api/rera", params={"project": "Broken"})
+    assert c.post("/api/rera", json={"project": "Broken"}).status_code == 502
+    c.post("/api/rera", json={"project": "Broken"})
     assert calls.count("Broken") == 2
 
 def test_office_and_commute_service_failures_are_502(tmp_path):
@@ -282,3 +282,42 @@ def test_rejects_when_no_single_site_covers_both_city_and_type(tmp_path):
     body = {**BODY, "city": "pune", "localities": [], "mode": "buy", "property_type": "plot", "bhk": [],
             "sites": ["nobroker", "commonfloor"]}   # NoBroker covers Pune but not plots; CommonFloor has plots but not Pune
     assert c.post("/api/jobs", json=body).status_code == 422
+
+
+def test_analysis_cached_until_data_changes(tmp_path, monkeypatch):
+    import analysis
+    calls = []
+    orig = analysis.add_groups
+    monkeypatch.setattr(analysis, "add_groups", lambda rows, locs: (calls.append(1), orig(rows, locs))[1])
+    c, p, _ = client2(tmp_path)
+    seed_one(p)
+    q = {"city": "bengaluru", "mode": "rent"}
+    c.get("/api/listings", params=q); c.get("/api/listings", params=q); c.get("/api/listings/magicbricks/1")
+    assert len(calls) == 1
+    seed_one(p, listing_id="2")
+    c.get("/api/listings", params=q)
+    assert len(calls) == 2
+    c.put("/api/shortlist/magicbricks/1", json={"starred": True})
+    assert c.get("/api/listings", params={**q, "starred_only": True}).json()[0]["starred"] == 1
+
+def test_unknown_host_rejected(tmp_path):
+    c, p, _ = client2(tmp_path)
+    assert c.get("/api/meta", headers={"Host": "evil.example"}).status_code == 400
+    assert c.get("/api/meta", headers={"Host": "127.0.0.1:8000"}).status_code == 200
+
+def test_rera_and_metro_are_post_only(tmp_path):
+    c, p, _ = client2(tmp_path, rera_lookup=lambda n: [])
+    assert c.get("/api/rera", params={"project": "x"}).status_code == 405
+    assert c.get("/api/metro", params={"city": "bengaluru"}).status_code == 405
+
+def test_empty_rera_result_not_cached(tmp_path):
+    calls = []
+    c, p, _ = client2(tmp_path, rera_lookup=lambda n: calls.append(n) or [])
+    c.post("/api/rera", json={"project": "New Tower"}); c.post("/api/rera", json={"project": "New Tower"})
+    assert len(calls) == 2
+
+def test_csv_neutralises_formulas(tmp_path):
+    c, p, _ = client2(tmp_path)
+    seed_one(p, title='=HYPERLINK("http://evil","x")', description="+cmd")
+    text = c.get("/api/listings.csv", params={"city": "bengaluru", "mode": "rent"}).text
+    assert "'=HYPERLINK" in text and "'+cmd" in text

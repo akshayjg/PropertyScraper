@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel
 
 import alerts
@@ -60,6 +61,11 @@ def runner_dead(row) -> bool:
     if row["pid"] is None:
         return datetime.now(timezone.utc) - datetime.fromisoformat(row["started"]) > QUEUED_GRACE
     return not pid_alive(row["pid"])
+
+
+def _cell(v):
+    """Spreadsheet-safe CSV cell: text starting with = + - @ would run as a formula in Excel."""
+    return "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@") else v
 
 
 class JobIn(BaseModel):
@@ -138,6 +144,9 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
         stop.set()
 
     app = FastAPI(title="India Property Scraper", lifespan=lifespan)
+    # only this machine's own names: blocks "DNS rebinding" pages that point a hostile domain at 127.0.0.1
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+    analysed_cache = {}  # (city, mode) -> (data stamp, rows by key)
     job_lock = threading.Lock()  # check-then-create must be atomic, or two clicks start two runners
     app.mount("/static", StaticFiles(directory=WEB, check_dir=False), name="static")
 
@@ -201,8 +210,24 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
                     localities=tuple(localities or ()), budget_min=budget_min, budget_max=budget_max,
                     sites=tuple(sites or ()))
 
+    def _stamp(c, city):
+        """Changes whenever anything the analysis reads changes: listings, shortlist, metro stations."""
+        n, newest = c.execute("SELECT count(*), max(last_seen) FROM listings WHERE city=?", (city,)).fetchone()
+        starred = c.execute("SELECT count(*), max(updated) FROM shortlist").fetchone()
+        stations = data_dir / f"metro_{city}.json"
+        return n, newest, tuple(starred), stations.stat().st_mtime if stations.exists() else None
+
     def _analysed(c, city, mode):
-        """Every stored row of this city+mode, with deal score and duplicate group filled in."""
+        """Every stored row of this city+mode with deal score, duplicates, yield etc.; recomputed only after changes."""
+        stamp = _stamp(c, city)
+        hit = analysed_cache.get((city, mode))
+        if hit and hit[0] == stamp:
+            return hit[1]
+        result = _analyse(c, city, mode)
+        analysed_cache[(city, mode)] = (stamp, result)
+        return result
+
+    def _analyse(c, city, mode):
         population = db.query_listings(c, city=city, mode=mode, limit=100000)
         localities = CITIES.get(city, {}).get("localities", [])
         analysis.add_deal_scores(population, population, localities)
@@ -240,11 +265,12 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
                                                                   budget_max, sites), limit=100000), city, mode)
         buf = io.StringIO()
         w = csv.DictWriter(buf, extrasaction="ignore", fieldnames=db.LISTING_COLS + [
-            "first_seen", "last_seen", "price_history_count", "deal_pct", "deal_median", "deal_n", "deal_flag",
+            "first_seen", "last_seen", "deal_pct", "deal_median", "deal_n", "deal_flag",
             "group_id", "group_size", "days_listed", "stale", "est_rent", "gross_yield", "paperwork"])
         w.writeheader()
         for r in rows:
-            w.writerow({**r, "amenities": "; ".join(r["amenities"]), "paperwork": "; ".join(r.get("paperwork") or [])})
+            w.writerow({k: _cell(v) for k, v in {**r, "amenities": "; ".join(r["amenities"]),
+                                                 "paperwork": "; ".join(r.get("paperwork") or [])}.items()})
         return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",  # BOM so Excel shows ₹
                         headers={"Content-Disposition": "attachment; filename=listings.csv"})
 
@@ -402,8 +428,9 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
                 c.commit()  # keep what's done even if a later batch fails
         return out
 
-    @app.get("/api/metro")
-    def metro(city: str):
+    @app.post("/api/metro")  # POST: a page on another site can't trigger it with an <img> tag
+    def metro(body: dict):
+        city = str(body.get("city", ""))
         if city not in CITIES:
             raise HTTPException(422, "unknown city")
         try:
@@ -412,9 +439,9 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
             raise HTTPException(502, f"couldn't load metro stations from OpenStreetMap right now ({e})")
 
     # ---- RERA ------------------------------------------------------------------------------------------
-    @app.get("/api/rera")
-    def rera_check(project: str):
-        name = " ".join(project.split())
+    @app.post("/api/rera")  # POST: each lookup downloads MBs, so other sites mustn't be able to trigger it
+    def rera_check(body: dict):
+        name = " ".join(str(body.get("project", "")).split())
         if not name:
             raise HTTPException(422, "project name needed")
         c = conn()
@@ -426,9 +453,10 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
                 result = rera_lookup(name)
             except Exception as e:  # network trouble or a block: tell the page, cache nothing
                 raise HTTPException(502, f"couldn't check RERA right now ({e})")
-        c.execute("INSERT OR REPLACE INTO rera_cache VALUES (?,?,?)",
-                  (name.lower(), json.dumps(result), datetime.now(timezone.utc).isoformat(timespec="seconds")))
-        c.commit()
+        if result:  # "not found" isn't cached: the project may be registered later
+            c.execute("INSERT OR REPLACE INTO rera_cache VALUES (?,?,?)",
+                      (name.lower(), json.dumps(result), datetime.now(timezone.utc).isoformat(timespec="seconds")))
+            c.commit()
         return result
 
     return app
