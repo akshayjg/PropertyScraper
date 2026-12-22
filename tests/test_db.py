@@ -49,11 +49,14 @@ def test_progress_resume_returns_last_cursor(tmp_path):
 
 def test_job_status_and_running_job(tmp_path):
     c = db.connect(str(tmp_path / "t.db"))
-    j = db.create_job(c, SearchQuery("bengaluru", "rent", "flat"), ["magicbricks"])
     assert db.running_job(c) is None
+    j = db.create_job(c, SearchQuery("bengaluru", "rent", "flat"), ["magicbricks"])
+    assert db.running_job(c)["status"] == "queued"   # a queued job blocks a second start
     db.set_job_status(c, j, "running", pid=123)
     r = db.running_job(c)
     assert r["id"] == j and r["pid"] == 123
+    db.set_job_status(c, j, "done")
+    assert db.running_job(c) is None
 
 def test_health(tmp_path):
     c = db.connect(str(tmp_path / "t.db"))
