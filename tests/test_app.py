@@ -153,3 +153,18 @@ def test_detail_lists_duplicates(tmp_path):
     d = c.get("/api/listings/nobroker/n4").json()
     assert [(x["portal"], x["listing_id"]) for x in d["duplicates"]] == [("magicbricks", "m4")]
     assert d["deal_median"] is not None
+
+def test_listings_include_age_yield_and_paperwork(tmp_path):
+    c, p = client(tmp_path, [])
+    conn = db.connect(p)
+    for i in range(3):
+        db.upsert_listing(conn, Listing(portal="magicbricks", listing_id=f"r{i}", url="u", mode="rent", city="bengaluru",
+                          property_type="flat", locality="Koramangala", bhk=2, area_basis="super", super_area_sqft=1000.0,
+                          price_inr=30000, price_per_sqft=30.0), "2026-12-20")
+    db.upsert_listing(conn, Listing(portal="magicbricks", listing_id="s1", url="u", mode="buy", city="bengaluru",
+                      property_type="flat", locality="Koramangala", bhk=2, area_basis="super", super_area_sqft=1200.0,
+                      price_inr=9000000, price_per_sqft=7500.0, description="A khata, OC received",
+                      posted_date="2026-01-01T00:00:00+00:00"), "2026-12-20")
+    r = c.get("/api/listings", params={"city": "bengaluru", "mode": "buy"}).json()[0]
+    assert r["est_rent"] == 36000 and r["gross_yield"] == 4.8
+    assert r["paperwork"] == ["A khata", "OC"] and r["stale"] is True and r["days_listed"] > 300

@@ -166,6 +166,11 @@ def create_app(db_path: str = "data/listings.db", spawn=None) -> FastAPI:
         localities = CITIES.get(city, {}).get("localities", [])
         analysis.add_deal_scores(population, population, localities)
         analysis.add_groups(population, localities)
+        analysis.add_listing_age(population)
+        if mode == "buy":
+            analysis.add_rental_yield(population, db.query_listings(c, city=city, mode="rent", limit=100000), localities)
+        for r in population:
+            r["paperwork"] = analysis.paperwork_flags(r)
         return {f"{r['portal']}/{r['listing_id']}": r for r in population}
 
     def _with_analysis(c, rows, city, mode):
@@ -190,10 +195,10 @@ def create_app(db_path: str = "data/listings.db", spawn=None) -> FastAPI:
         buf = io.StringIO()
         w = csv.DictWriter(buf, extrasaction="ignore", fieldnames=db.LISTING_COLS + [
             "first_seen", "last_seen", "price_history_count", "deal_pct", "deal_median", "deal_n", "deal_flag",
-            "group_id", "group_size"])
+            "group_id", "group_size", "days_listed", "stale", "est_rent", "gross_yield", "paperwork"])
         w.writeheader()
         for r in rows:
-            w.writerow({**r, "amenities": "; ".join(r["amenities"])})
+            w.writerow({**r, "amenities": "; ".join(r["amenities"]), "paperwork": "; ".join(r.get("paperwork") or [])})
         return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",  # BOM so Excel shows ₹
                         headers={"Content-Disposition": "attachment; filename=listings.csv"})
 

@@ -105,3 +105,30 @@ def test_representative_is_cheapest_and_lists_all_members():
 def test_singletons_have_group_size_1():
     g = grouped([row(1), row(2, bhk=3)])
     assert g["1"]["group_size"] == 1 and g["1"]["group_id"] == "magicbricks/1"
+
+# ---- stale, yield, paperwork ----
+def test_days_listed_and_stale_flag():
+    rows = [row(1, posted_date="2026-10-01T00:00:00+00:00", first_seen="2026-12-20T00:00:00+00:00"),
+            row(2, posted_date=None, first_seen="2026-12-20T00:00:00+00:00")]
+    an.add_listing_age(rows, today="2026-12-22")
+    assert rows[0]["days_listed"] == 82 and rows[0]["stale"] is True
+    assert rows[1]["days_listed"] == 2 and rows[1]["stale"] is False
+
+def test_rental_yield_from_nearby_rents():
+    rents = [row(i, mode="rent", price_inr=30000, super_area_sqft=1000.0, price_per_sqft=30.0) for i in range(3)]
+    sale = row(9, mode="buy", price_inr=9000000, super_area_sqft=1200.0, price_per_sqft=7500.0)
+    an.add_rental_yield([sale], rents, LOCS)
+    assert sale["est_rent"] == 36000 and sale["gross_yield"] == 4.8 and sale["yield_n"] == 3
+
+def test_rental_yield_needs_3_rents_same_bhk():
+    rents = [row(i, mode="rent", price_per_sqft=30.0) for i in range(2)] + [row(5, mode="rent", bhk=3, price_per_sqft=30.0)]
+    sale = row(9, mode="buy", price_inr=9000000)
+    an.add_rental_yield([sale], rents, LOCS)
+    assert sale["est_rent"] is None and sale["gross_yield"] is None
+
+def test_paperwork_flags_from_text():
+    r = row(1, title="2 BHK with A Khata and OC received", description="Cauvery water connection, 24x7")
+    assert an.paperwork_flags(r) == ["A khata", "OC", "Cauvery water"]
+    assert an.paperwork_flags(row(2, description="B-khata property, borewell water")) == ["B khata", "Borewell"]
+    assert an.paperwork_flags(row(3, description="E khata ready, no OC yet")) == ["E-khata", "No OC"]
+    assert an.paperwork_flags(row(4, description="Close to the OCEAN mall")) == []

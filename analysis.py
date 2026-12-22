@@ -140,3 +140,63 @@ def add_groups(rows, city_localities) -> None:
             r["group_id"], r["group_size"], r["group_members"] = _key(rep), len(members), None
         rep["group_members"] = [{"portal": r["portal"], "listing_id": r["listing_id"], "url": r["url"],
                                  "price_inr": r.get("price_inr")} for r in members]
+
+
+# ---- listing age, rental yield, paperwork flags -------------------------------------------------
+STALE_DAYS, MIN_RENT_COMPARABLES = 60, 3
+
+
+def _day(iso):
+    from datetime import date
+    try:
+        return date.fromisoformat(str(iso)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def add_listing_age(rows, today=None) -> None:
+    """days_listed from the site's posted date (else when we first saw it); stale after 60 days = room to negotiate."""
+    from datetime import date
+    now = _day(today) if today else date.today()
+    for r in rows:
+        start = _day(r.get("posted_date")) or _day(r.get("first_seen"))
+        r["days_listed"] = (now - start).days if start else None
+        r["stale"] = r["days_listed"] is not None and r["days_listed"] >= STALE_DAYS
+
+
+def add_rental_yield(sale_rows, rent_population, city_localities) -> None:
+    """Estimate monthly rent for flats/houses for sale from rentals of the same type, BHK and area basis nearby."""
+    rents = defaultdict(list)
+    for r in rent_population:
+        if r["property_type"] in FLATLIKE and r.get("bhk") and r.get("price_per_sqft") and r.get("area_basis"):
+            rents[(locality_key(r, city_localities), r["property_type"], r["bhk"], r["area_basis"])].append(r["price_per_sqft"])
+    for r in sale_rows:
+        r.update(est_rent=None, gross_yield=None, yield_n=None)
+        area, price = _area(r), r.get("price_inr")
+        if r["property_type"] not in FLATLIKE or not r.get("bhk") or not area or not price:
+            continue
+        comps = rents.get((locality_key(r, city_localities), r["property_type"], r["bhk"], r.get("area_basis")), [])
+        if len(comps) < MIN_RENT_COMPARABLES:
+            continue
+        r["est_rent"] = int(round(statistics.median(comps) * area, -2))
+        r["gross_yield"] = round(r["est_rent"] * 12 / price * 100, 1)
+        r["yield_n"] = len(comps)
+
+
+PAPERWORK = (  # (flag, pattern) — first match per group wins; groups: khata, OC, water
+    (("A khata", r"\ba[\s-]?khata\b"), ("B khata", r"\bb[\s-]?khata\b"), ("E-khata", r"\be[\s-]?khata\b")),
+    (("No OC", r"\bno oc\b|\boc (?:not|pending|awaited|yet to)"), ("OC", r"\boc\b|occupancy certificate")),
+    (("Cauvery water", r"cauvery|kaveri water|bwssb"), ("Borewell", r"bore ?well")),
+)
+
+
+def paperwork_flags(row) -> list[str]:
+    """Bengaluru resale paperwork hints found in the listing's own text (khata type, OC, water source)."""
+    text = " ".join(str(row.get(k) or "") for k in ("title", "description")).lower()
+    flags = []
+    for group in PAPERWORK:
+        for flag, pattern in group:
+            if re.search(pattern, text):
+                flags.append(flag)
+                break
+    return flags
