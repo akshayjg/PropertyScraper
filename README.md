@@ -1,0 +1,83 @@
+# India Property Scraper
+
+A personal tool that collects flats, houses, plots and PG rooms for sale or rent from Indian property websites. It stores them in one local database and shows them on a local web page with photos and a map.
+
+Phase 1 covers **Bengaluru** on **MagicBricks**: flats, builder floors, houses/villas and plots for Buy and Rent, plus PG rooms for Rent. 99acres, Housing.com and NoBroker come next, one at a time.
+
+The data is for personal research and isn't republished. Scraped data (`data/`) is git-ignored and never committed.
+
+## How it behaves
+
+- **Polite.** One request every 3–8 seconds per site, at random, and never two at once to the same site. Different sites run side by side.
+- **Follows robots.txt.** Paths a site disallows are refused. MagicBricks disallows search URLs with `proptype=`, so the scraper uses the site's allowed JSON search instead.
+- **Stops when told no.** On HTTP 403 or 429, a CAPTCHA or a bot challenge, that site stops at once. It's marked **Blocked** on the Site health tab. No CAPTCHA solving, no proxy rotation, no logging in.
+- **No personal data.** Owner, agent or broker names, phone numbers, emails and profile links are never stored. Fields are copied from an approved list only, and descriptions and saved debug pages are scrubbed before they're written. Debug pages delete themselves after 14 days.
+- **Resumable.** Progress is saved after every page, so a job that's interrupted picks up where it stopped.
+
+## Setup (Windows)
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+```
+
+No browser install is needed for phase 1: MagicBricks works with plain HTTP (`curl_cffi` with a Chrome fingerprint).
+
+## Run
+
+```powershell
+.venv\Scripts\python run.py
+```
+
+Then open <http://127.0.0.1:8000>. The app only listens on your own machine.
+
+1. Choose the city, **Buy** or **Rent**, the property type, BHK and areas. Budget only filters what's shown on screen, so the price comparisons stay fair.
+2. Tick the sites, and pick a depth:
+   - **Quick look:** 3 pages per site, about 15 seconds.
+   - **Standard:** 50 pages per site, about 5 minutes.
+   - **Everything:** no page limit. Wide searches can take hours.
+3. Press **Scrape**. Results already saved show at once, and new ones stream in as each page arrives.
+4. Click a card to see full details, the price history, and a link to the listing. **Export CSV** downloads what's on screen.
+
+A narrow search is fast. "1 BHK flat for rent in Koramangala" is about 2 pages and takes about 10 seconds.
+
+Searches can be bookmarked: `http://127.0.0.1:8000/?mode=rent&type=flat&bhk=1&loc=Koramangala&depth=quick`.
+
+### Without the web page
+
+```powershell
+# a job must exist in the database first (the web page creates them)
+.venv\Scripts\python -m scraper.runner --job 12
+```
+
+## Where things live
+
+| Path | What |
+|---|---|
+| `data/listings.db` | SQLite: listings, price history, jobs, per-page progress, site health |
+| `data/logs/job_<id>.log` | Per-job log: listings per page, warnings, blocks |
+| `data/raw/<site>/` | Scrubbed pages saved when parsing fails, a page comes back empty, or a site blocks us. Auto-deleted after 14 days. |
+| `data/sample_listings.csv` | Sample export (git-ignored) |
+| `docs/sites/<site>.md` | Per-site notes: API or HTML, protection seen, codes, what broke |
+
+## Add a new site
+
+1. **Inspect it first.** Load one search page, check robots.txt, and look for the JSON the page loads. Write what you find in `docs/sites/<site>.md`.
+2. **Create `scraper/sites/<site>.py`** with:
+   - `NAME`, `LABEL`, `BASE_URL`, and `SUPPORTS = {"buy": (...types), "rent": (...types)}`.
+   - One mapping block at the top with request codes and field names. This is the only place to edit when the site changes.
+   - `search_key(query, locality)`, `iter_pages(query, fetcher, start, locality=None)` (yields `(page_no, Page)`), and `parse(record, query) -> Listing`.
+   - Never touch the network directly. Use `fetcher.get(url, params=...)`, which handles pacing, robots and blocks.
+   - Copy fields by allow-list only, and run free text through `scrub_text`.
+3. **Add the site's city codes** to `scraper/cities.py`.
+4. **Register the module** in `scraper/sites/__init__.py`.
+5. **Save 2–3 scrubbed pages** as fixtures in `tests/fixtures/<site>/`, and write parser tests like `tests/test_magicbricks.py`.
+6. **Run the tests:** `.venv\Scripts\python -m pytest`.
+
+## Tests
+
+```powershell
+.venv\Scripts\python -m pytest
+```
+
+The tests use saved, scrubbed pages and never touch the network.

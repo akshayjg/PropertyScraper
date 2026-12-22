@@ -44,7 +44,8 @@ INT_FIELDS = {"bhk": "bedroomD", "price_inr": "price", "total_floors": "floors",
 FLOAT_FIELDS = {"lat": "pmtLat", "lng": "pmtLong"}
 LOCALITY_POINT = "ltcoordGeo"  # "lat,lng" of the locality, used when the listing has no point
 RENT_FIELDS = {"deposit_inr": "bookingAmtExact"}
-AREA = {"carpet": ("carpetArea", "carpAreaUnit"), "super": ("coveredArea", "coverAreaUnitD")}
+AREA = {"carpet": ("carpetArea", "carpAreaUnit"), "super": ("coveredArea", "coverAreaUnitD"),
+        "land": ("la", "landAreaUnitD")}  # plots carry their size in `la`
 UNIT_TO_SQFT = {"sq-ft": 1, "sqft": 1, "sq-yrd": 9, "sq-yard": 9, "sqyrd": 9, "sq-m": 10.7639, "sqm": 10.7639,
                 "acre": 43560, "cent": 435.6, "gunta": 1089, "ground": 2400, "hectare": 107639, "bigha": 27000}
 LISTED_BY = {"agent": "agent", "owner": "owner", "individual": "owner", "builder": "builder"}
@@ -157,7 +158,8 @@ def parse(rec, query: SearchQuery) -> Listing:
         for f, k in RENT_FIELDS.items():
             setattr(l, f, _int(rec.get(k)))
     if ptype == "plot":
-        l.bhk, l.area_basis, l.plot_area_sqft = None, "plot", _area_sqft(rec, "super")
+        l.bhk, l.area_basis = None, "plot"
+        l.plot_area_sqft = _area_sqft(rec, "land") or _area_sqft(rec, "super")
         basis_area = l.plot_area_sqft
     else:
         l.carpet_area_sqft, l.super_area_sqft = _area_sqft(rec, "carpet"), _area_sqft(rec, "super")
@@ -231,7 +233,7 @@ def _parse_pg(html, query):
                 sharing=_sharing(options[0][1]) if options else None,
                 gender=next((g for k, g in PG_GENDER if k in (a.get(PG_ATTRS["gender"]) or "").lower()), None),
                 listed_by_type=LISTED_BY.get((a.get(PG_ATTRS["listed_by"]) or "").strip().lower()),
-                image_url=img.attributes.get("src") if img else None,
+                image_url=(img.attributes.get("src") or img.attributes.get("data-src")) if img else None,
                 description=" · ".join(f"{label} ₹{price:,}" for price, label in options) or None,
                 scraped_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
     return l

@@ -49,3 +49,8 @@ def test_pg_gender_mapping():
 def test_pg_page_without_cards_or_no_results_text_is_unknown_total():
     pages = list(mb.iter_pages(Q, FakeFetcher("<html><body>changed layout</body></html>"), None, "Koramangala"))
     assert len(pages) == 1 and pages[0][1].records == [] and pages[0][1].total is None
+
+def test_pg_lazy_photo_uses_data_src():
+    c = re.sub(r'<img class="m-photo__img[^>]*>', '<img class="m-photo__img swiper-lazy" data-src="https://img.staticmb.com/p.jpg">', cards()[0], count=1)
+    c = re.sub(r'(<img class="m-photo__img swiper-lazy" data-src="https://img.staticmb.com/p.jpg">)', r'\1', c)
+    assert mb.parse(c, Q).image_url == "https://img.staticmb.com/p.jpg"

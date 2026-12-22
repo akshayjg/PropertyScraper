@@ -108,3 +108,11 @@ def test_image_falls_back_to_other_photo_fields():
     rec["wapImgUrl1"] = None
     rec["allImgPath"] = ["https://img.staticmb.com/y.jpg"]
     assert mb.parse(rec, Q).image_url == "https://img.staticmb.com/y.jpg"
+
+def test_plot_area_comes_from_land_area_fields():
+    rec = dict(load("sale_p1.json")["resultList"][0], ty="10000", la="2800", landAreaUnitD="Sq-ft", price=50000000)
+    rec.pop("coveredArea", None)
+    l = mb.parse(rec, SearchQuery("bengaluru", "buy", "plot"))
+    assert l.plot_area_sqft == 2800 and round(l.price_per_sqft) == 17857
+    rec.update(la="300", landAreaUnitD="Sq-yrd")
+    assert mb.parse(rec, SearchQuery("bengaluru", "buy", "plot")).plot_area_sqft == 2700
