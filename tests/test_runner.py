@@ -1,0 +1,113 @@
+import types
+import db
+from scraper import runner
+from scraper.models import SearchQuery, Page, Listing
+from scraper.fetch import Blocked
+
+def fake_site(pages, name="fake", block_after=None, supports=("flat",)):
+    m = types.SimpleNamespace(NAME=name, LABEL=name, BASE_URL="https://f", SUPPORTS={"rent": supports})
+    m.calls = []
+    def iter_pages(q, f, start, locality=None):
+        m.calls.append((start, locality))
+        first = start[0] if start else 1
+        for n in range(first, len(pages) + 1):
+            if block_after and n > block_after: raise Blocked("HTTP 429")
+            last = n == len(pages)
+            yield n, Page(records=pages[n-1], total=sum(map(len, pages)), cursor=None if last else {"p": n}, raw="{}")
+    def parse(r, q):
+        if r == "bad": raise ValueError("bad record")
+        return Listing(portal=name, listing_id=str(r), url="u", mode="rent", city="bengaluru",
+                       property_type="flat", price_inr=1000, locality="Koramangala")
+    m.iter_pages, m.parse, m.search_key = iter_pages, parse, (lambda q, loc: q.key() + "|" + (loc or ""))
+    return m
+
+def setup(tmp_path, site, **qkw):
+    p = str(tmp_path / "t.db"); c = db.connect(p)
+    j = db.create_job(c, SearchQuery("bengaluru", "rent", "flat", **qkw), [site.NAME])
+    return p, c, j
+
+def run(j, p, tmp_path, site):
+    return runner.run_job(j, p, data_dir=str(tmp_path), fetcher_factory=lambda m: None, sites_registry={site.NAME: site})
+
+def health(c, site="fake"):
+    return c.execute("select * from site_health where site=?", (site,)).fetchone()
+
+def test_runs_pages_upserts_and_dedups_repeats(tmp_path):
+    site = fake_site([[1, 2, 3], [3, 4]])          # listing 3 repeats on page 2
+    p, c, j = setup(tmp_path, site)
+    assert run(j, p, tmp_path, site) == {"fake": "ok"}
+    assert len(db.query_listings(c, city="bengaluru", mode="rent")) == 4
+    assert len(db.price_history_for(c, "fake", "3")) == 1
+    assert health(c)["last_count"] == 4
+    assert c.execute("select status from jobs where id=?", (j,)).fetchone()[0] == "done"
+
+def test_one_search_per_locality(tmp_path):
+    site = fake_site([[1]])
+    p, c, j = setup(tmp_path, site, localities=("Koramangala", "HSR Layout"))
+    run(j, p, tmp_path, site)
+    assert sorted(loc for _, loc in site.calls) == ["HSR Layout", "Koramangala"]
+
+def test_parse_failure_is_saved_and_skipped(tmp_path):
+    site = fake_site([[1, "bad", 2]])
+    p, c, j = setup(tmp_path, site)
+    run(j, p, tmp_path, site)
+    assert len(db.query_listings(c, city="bengaluru", mode="rent")) == 2
+    assert any("parse_fail" in f.name for f in (tmp_path / "raw" / "fake").iterdir())
+
+def test_block_stops_site_and_resume_continues_from_cursor(tmp_path):
+    site = fake_site([[1], [2], [3]], block_after=1)
+    p, c, j = setup(tmp_path, site)
+    assert run(j, p, tmp_path, site) == {"fake": "blocked"}
+    assert health(c)["status"] == "blocked" and "429" in health(c)["last_error"]
+    assert c.execute("select status from jobs where id=?", (j,)).fetchone()[0] == "failed"
+    site2 = fake_site([[1], [2], [3]])
+    assert run(j, p, tmp_path, site2) == {"fake": "ok"}
+    assert site2.calls[0][0] == (2, {"p": 1})
+    assert len(db.price_history_for(c, "fake", "1")) == 1
+    assert len(db.query_listings(c, city="bengaluru", mode="rent")) == 3
+
+def test_finished_search_is_not_refetched_on_resume(tmp_path):
+    site = fake_site([[1], [2]])
+    p, c, j = setup(tmp_path, site)
+    run(j, p, tmp_path, site)
+    site2 = fake_site([[1], [2]])
+    run(j, p, tmp_path, site2)
+    assert site2.calls == []
+
+def test_zero_listings_with_positive_total_warns(tmp_path):
+    site = fake_site([["bad"]])
+    p, c, j = setup(tmp_path, site)
+    assert run(j, p, tmp_path, site) == {"fake": "zero_results"}
+    assert health(c)["status"] == "zero_results"
+    assert any("zero_results" in f.name for f in (tmp_path / "raw" / "fake").iterdir())
+
+def test_genuinely_empty_search_is_ok(tmp_path):
+    site = fake_site([[]])
+    p, c, j = setup(tmp_path, site)
+    assert run(j, p, tmp_path, site) == {"fake": "ok"}
+
+def test_quick_refresh_stops_at_all_seen_page(tmp_path):
+    site = fake_site([[1, 2], [3], [4]])
+    p, c, j = setup(tmp_path, site)
+    run(j, p, tmp_path, site)
+    site2 = fake_site([[5, 1], [2, 3], [4]])     # page 2 is all known -> stop there
+    p2c = db.connect(p)
+    j2 = db.create_job(p2c, SearchQuery("bengaluru", "rent", "flat", refresh="quick"), ["fake"])
+    run(j2, p, tmp_path, site2)
+    assert len(db.query_listings(c, city="bengaluru", mode="rent")) == 5
+    assert c.execute("select max(page) from job_progress where job_id=?", (j2,)).fetchone()[0] == 2
+
+def test_unsupported_type_is_skipped(tmp_path):
+    site = fake_site([[1]], supports=("house_villa",))
+    p, c, j = setup(tmp_path, site)
+    assert run(j, p, tmp_path, site) == {"fake": "skipped_unsupported"}
+    assert site.calls == []
+
+def test_unexpected_error_is_recorded(tmp_path):
+    site = fake_site([[1]])
+    def boom(q, f, start, locality=None):
+        raise RuntimeError("network down"); yield
+    site.iter_pages = boom
+    p, c, j = setup(tmp_path, site)
+    assert run(j, p, tmp_path, site) == {"fake": "error"}
+    assert "network down" in health(c)["last_error"]
