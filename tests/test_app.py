@@ -126,3 +126,30 @@ def test_concurrent_posts_start_only_one_job(tmp_path, monkeypatch):
     ts = [threading.Thread(target=lambda: codes.append(c.post("/api/jobs", json=BODY).status_code)) for _ in range(2)]
     [t.start() for t in ts]; [t.join() for t in ts]
     assert sorted(codes) == [200, 409] and len(spawned) == 1
+
+def seed_market(p):
+    conn = db.connect(p)
+    for i, price in enumerate([40000, 40000, 40000, 40000, 30000]):
+        db.upsert_listing(conn, Listing(portal="magicbricks", listing_id=f"m{i}", url=f"u{i}", mode="rent", city="bengaluru",
+                          property_type="flat", locality="Koramangala", bhk=2, area_basis="super", super_area_sqft=1000.0,
+                          price_inr=price, price_per_sqft=price / 1000, project_name=f"Tower {i}"), "t")
+    db.upsert_listing(conn, Listing(portal="nobroker", listing_id="n4", url="nb4", mode="rent", city="bengaluru",
+                      property_type="flat", locality="Koramangala", bhk=2, area_basis="super", super_area_sqft=1010.0,
+                      price_inr=30500, price_per_sqft=30.2, project_name="Tower 4 Apartments"), "t")
+
+def test_listings_include_deal_and_group_fields(tmp_path):
+    c, p = client(tmp_path, [])
+    seed_market(p)
+    rows = {r["listing_id"]: r for r in c.get("/api/listings", params={"city": "bengaluru", "mode": "rent"}).json()}
+    assert rows["m4"]["deal_pct"] > 20 and rows["m0"]["deal_n"] == 6
+    assert rows["m4"]["group_id"] == rows["n4"]["group_id"] == "magicbricks/m4" and rows["m4"]["group_size"] == 2
+    assert rows["m0"]["group_size"] == 1
+    csv = c.get("/api/listings.csv", params={"city": "bengaluru", "mode": "rent"}).text
+    assert "deal_pct" in csv.splitlines()[0] and "group_id" in csv.splitlines()[0]
+
+def test_detail_lists_duplicates(tmp_path):
+    c, p = client(tmp_path, [])
+    seed_market(p)
+    d = c.get("/api/listings/nobroker/n4").json()
+    assert [(x["portal"], x["listing_id"]) for x in d["duplicates"]] == [("magicbricks", "m4")]
+    assert d["deal_median"] is not None
