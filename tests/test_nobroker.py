@@ -1,0 +1,57 @@
+import json
+from scraper.sites import nobroker as nb
+from scraper.models import SearchQuery
+
+def html(n): return open(f"tests/fixtures/nobroker/{n}.html", encoding="utf-8").read()
+RENT = SearchQuery("bengaluru", "rent", "flat", bhk=(3,), localities=("Koramangala",))
+BUY = SearchQuery("bengaluru", "buy", "flat", bhk=(2,), localities=("Koramangala",))
+PG = SearchQuery("bengaluru", "rent", "pg_room", localities=("Koramangala",))
+
+def test_extract_flight():
+    recs, total = nb.extract(html("rent_flight"))
+    assert len(recs) == 3 and total == 285
+
+def test_extract_appstate_sale():
+    recs, total = nb.extract(html("sale_appstate"))
+    assert len(recs) == 3 and total is None
+
+def test_extract_neither():
+    assert nb.extract("<html><body>changed</body></html>") == ([], None)
+
+def test_parse_rent_flat():
+    l = nb.parse(nb.extract(html("rent_flight"))[0][0], RENT)
+    assert (l.portal, l.mode, l.property_type, l.bhk) == ("nobroker", "rent", "flat", 3)
+    assert l.price_inr == 63000 and l.deposit_inr == 200000 and l.super_area_sqft == 2000 and l.area_basis == "super"
+    assert l.lat and l.lng and l.url.startswith("https://www.nobroker.in/property/")
+    assert l.locality == "Koramangala" and l.listed_by_type == "owner"
+
+def test_parse_sale():
+    l = nb.parse(nb.extract(html("sale_appstate"))[0][0], BUY)
+    assert l.mode == "buy" and l.price_inr == 13500000 and l.deposit_inr is None and l.bhk == 2
+    assert l.price_per_sqft == round(13500000 / 827, 1) and l.facing == "East"
+
+def test_parse_pg():
+    l = nb.parse(nb.extract(html("pg_appstate"))[0][0], PG)
+    assert l.property_type == "pg_room" and l.bhk is None
+    assert l.rent_per_bed == 10000 and l.price_inr == 10000 and l.sharing == "triple"
+    assert l.gender == "female" and l.food_included is True
+
+def test_parse_drops_personal_fields():
+    rec = dict(nb.extract(html("rent_flight"))[0][0], ownerName="Vijayakumar", ownerId="abc123",
+               street="12 MG Road call 9845012345", address="flat 4, Ravi's house")
+    blob = json.dumps(nb.parse(rec, RENT).__dict__, ensure_ascii=False)
+    assert "Vijayakumar" not in blob and "abc123" not in blob and "9845012345" not in blob and "Ravi" not in blob
+
+def test_house_type_from_building_code():
+    rec = dict(nb.extract(html("rent_flight"))[0][0], buildingType="IH")
+    assert nb.parse(rec, RENT).property_type == "house_villa"
+    rec["buildingType"] = "IF"
+    assert nb.parse(rec, RENT).property_type == "builder_floor"
+
+def test_rk1_has_no_bhk():
+    rec = dict(nb.extract(html("rent_flight"))[0][0], type="RK1")
+    assert nb.parse(rec, RENT).bhk is None
+
+def test_locality_outside_search_keeps_own_name():
+    rec = dict(nb.extract(html("rent_flight"))[0][0], locality="Ejipura", nbLocality="Ejipura")
+    assert nb.parse(rec, RENT).locality == "Ejipura"
