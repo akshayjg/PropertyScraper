@@ -7,7 +7,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,650&family=Inter:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" integrity="sha384-pmjIAcz2bAn0xukfxADbZIb3t8oRT9Sv0rvO+BR5Csr6Dhqq+nZs59P0pPKQJkEV" crossorigin="">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" integrity="sha384-wgw+aLYNQ7dlhK47ZPK7FRACiq7ROZwgFNg0m04avm4CaXS+Z9Y7nMu8yNjBKYC+" crossorigin="">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
@@ -15,6 +17,7 @@
     <h1 class="brand">Property Scraper</h1>
     <nav class="tabs" role="tablist" aria-label="Views">
       <button role="tab" id="tab-results" aria-selected="true" aria-controls="view-results">Results</button>
+      <button role="tab" id="tab-saved" aria-selected="false" aria-controls="view-saved">Saved &amp; alerts</button>
       <button role="tab" id="tab-health" aria-selected="false" aria-controls="view-health">Site health</button>
     </nav>
   </header>
@@ -82,7 +85,10 @@
       </fieldset>
       <p class="depth-hint" id="depth-hint">About 5 minutes per site</p>
 
-      <button type="submit" class="primary" id="scrape-btn">Scrape</button>
+      <div class="actions">
+        <button type="button" class="secondary" id="save-search-btn">Save search</button>
+        <button type="submit" class="primary" id="scrape-btn">Scrape</button>
+      </div>
     </div>
     <p class="form-msg" id="form-msg" role="status" aria-live="polite"></p>
   </form>
@@ -102,9 +108,13 @@
             <option value="price-desc">Price: high to low</option>
             <option value="psf-asc">₹ per sq ft: low to high</option>
             <option value="drop">Price drops first</option>
+            <option value="yield">Highest rental yield</option>
+            <option value="commute">Shortest commute</option>
+            <option value="stale">Longest on market</option>
           </select>
         </label>
         <label class="toggle"><input type="checkbox" id="hide-dupes" checked> Hide duplicates</label>
+        <label class="toggle"><input type="checkbox" id="starred-only"> Starred only</label>
         <a id="csv" class="link" href="#" download>Export CSV</a>
       </div>
       <div id="cards" class="cards"></div>
@@ -115,6 +125,39 @@
     <aside id="detail" class="detail" aria-labelledby="detail-title" tabindex="-1" hidden></aside>
   </main>
 
+  <section id="view-saved" role="tabpanel" aria-labelledby="tab-saved" class="health saved" hidden>
+    <h2>Saved searches</h2>
+    <p class="muted">Saved searches run on their own while this app is open, one at a time, and send you what's new: new listings, price drops and good deals.</p>
+    <div id="saved-list"></div>
+
+    <h2 class="gap">Where to send alerts</h2>
+    <form id="alert-settings" class="settings" autocomplete="off">
+      <fieldset><legend>Telegram</legend>
+        <p class="muted small">Create a bot with @BotFather to get a token, then send it a message and use your chat id.</p>
+        <label class="field"><span>Bot token</span><input type="password" id="telegram_token" placeholder="123456:ABC…"></label>
+        <label class="field"><span>Chat id</span><input type="text" id="telegram_chat_id" inputmode="numeric"></label>
+      </fieldset>
+      <fieldset><legend>Email</legend>
+        <label class="field"><span>SMTP server</span><input type="text" id="smtp_host" placeholder="smtp.gmail.com"></label>
+        <label class="field"><span>Port</span><input type="number" id="smtp_port" placeholder="465"></label>
+        <label class="field"><span>Username</span><input type="text" id="smtp_user"></label>
+        <label class="field"><span>Password or app password</span><input type="password" id="smtp_password"></label>
+        <label class="field"><span>Send to</span><input type="email" id="email_to"></label>
+      </fieldset>
+      <div class="actions"><button type="submit" class="primary">Save alert settings</button>
+        <button type="button" class="secondary" id="test-alert">Send a test alert</button></div>
+      <p class="form-msg" id="settings-msg" role="status" aria-live="polite"></p>
+    </form>
+
+    <h2 class="gap">Your office</h2>
+    <p class="muted">Used to show drive time from each listing (OpenStreetMap routing, no traffic).</p>
+    <form id="office-form" class="settings row" autocomplete="off">
+      <label class="field grow"><span>Office address or area</span><input type="text" id="office-query" placeholder="e.g. Embassy Tech Village, Bellandur"></label>
+      <button type="submit" class="primary">Set office</button>
+    </form>
+    <p class="form-msg" id="office-msg" role="status" aria-live="polite"></p>
+  </section>
+
   <section id="view-health" role="tabpanel" aria-labelledby="tab-health" class="health" hidden>
     <h2>Site health</h2>
     <p class="muted">The latest status of each site. A site that blocks us is stopped and left alone.</p>
@@ -124,7 +167,8 @@
     </table>
   </section>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin=""></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js" integrity="sha384-eXVCORTRlv4FUUgS/xmOyr66XBVraen8ATNLMESp92FKXLAMiKkerixTiBvXriZr" crossorigin=""></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

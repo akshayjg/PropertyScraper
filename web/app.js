@@ -14,7 +14,9 @@ const ICON_OUT = '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M8 2h4v4M
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
-const state = { fit: true, meta: null, listings: [], selected: null, jobId: null, timers: [], map: null, markers: null, byKey: {} };
+const ICON_STAR = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5l2.3 4.7 5.2.8-3.8 3.7.9 5.2L10 14.4l-4.6 2.5.9-5.2-3.8-3.7 5.2-.8z" fill="none" stroke="#6a5a4d" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+const state = { fit: true, meta: null, listings: [], selected: null, jobId: null, timers: [], map: null, markers: null, byKey: {},
+  settings: {}, commute: {}, finishedEmpty: false };
 
 /* ---------- formatting ---------- */
 function rupees(n) {
@@ -39,7 +41,8 @@ function shortDate(iso) {
 function key(l) { return `${l.portal}/${l.listing_id}`; }
 function siteLabel(name) { return state.meta.sites.find((s) => s.name === name)?.label ?? name; }
 function goodImage(u) { return u && /^https?:\/\//.test(u) ? u : null; }
-function priceDropped(l) { return l.price_history_count > 1 && l._dropped; }
+function priceDropped(l) { return l.prev_price != null && l.price_inr != null && l.price_inr < l.prev_price; }
+function minutes(k) { const m = state.commute[k]; return m == null ? null : m; }
 function isNew(l) { return l.first_seen && Date.now() - new Date(l.first_seen) < 24 * 3600e3; }
 
 function factsLine(l) {
@@ -75,6 +78,7 @@ function listingParams(f) {
   f.sites.forEach((s) => p.append("sites", s));
   if (f.budget_min != null) p.set("budget_min", f.budget_min);
   if (f.budget_max != null) p.set("budget_max", f.budget_max);
+  if ($("#starred-only")?.checked) p.set("starred_only", "true");
   return p;
 }
 
@@ -128,23 +132,11 @@ async function loadListings() {
     const rows = await res.json();
     if (seq !== loadSeq) return; // a newer request superseded this one
     state.listings = rows;
-    await markDrops(rows);
     renderListings();
+    loadCommute(rows);
   } catch (e) {
     $("#count").textContent = "Couldn't load listings. Is the app still running?";
   }
-}
-
-async function markDrops(rows) {
-  // only listings with more than one recorded price can have dropped; fetch their history
-  const changed = rows.filter((r) => r.price_history_count > 1 && r._dropped === undefined).slice(0, 60);
-  await Promise.all(changed.map(async (r) => {
-    try {
-      const d = await (await fetch(`/api/listings/${encodeURIComponent(r.portal)}/${encodeURIComponent(r.listing_id)}`)).json();
-      const h = d.price_history.map((x) => x.price_inr).filter((x) => x != null);
-      r._dropped = h.length > 1 && h[h.length - 1] < h[h.length - 2];
-    } catch { r._dropped = false; }
-  }));
 }
 
 function sorted(rows) {
@@ -156,6 +148,9 @@ function sorted(rows) {
   if (by === "psf-asc") copy.sort((a, b) => val(a.price_per_sqft) - val(b.price_per_sqft));
   if (by === "drop") copy.sort((a, b) => Number(priceDropped(b)) - Number(priceDropped(a)));
   if (by === "deal") copy.sort((a, b) => (b.deal_pct ?? -Infinity) - (a.deal_pct ?? -Infinity));
+  if (by === "yield") copy.sort((a, b) => (b.gross_yield ?? -Infinity) - (a.gross_yield ?? -Infinity));
+  if (by === "commute") copy.sort((a, b) => (minutes(key(a)) ?? Infinity) - (minutes(key(b)) ?? Infinity));
+  if (by === "stale") copy.sort((a, b) => (b.days_listed ?? -1) - (a.days_listed ?? -1));
   return copy;
 }
 
@@ -181,7 +176,10 @@ function renderListings() {
     ? `${rows.length.toLocaleString("en-IN")} ${rows.length === 1 ? "listing" : "listings"}${dupes ? ` (${dupes} duplicate${dupes === 1 ? "" : "s"} hidden)` : ""}${all.length >= 2000 ? " · first 2,000 shown" : ""}`
     : "No listings";
   if (!rows.length) {
-    $("#cards").innerHTML = `<div class="empty"><h2>Nothing stored for this search yet</h2>
+    $("#cards").innerHTML = state.finishedEmpty
+      ? `<div class="empty"><h2>0 results for this search</h2>
+      <p>The sites had nothing matching right now. Try more areas, another BHK, or a wider budget.</p></div>`
+      : `<div class="empty"><h2>Nothing stored for this search yet</h2>
       <p>Pick the sites and press Scrape. Results appear here as each page arrives, and stay saved for next time.</p></div>`;
   } else {
     const per = f.mode === "rent" ? "<small>/mo</small>" : "";
@@ -190,20 +188,28 @@ function renderListings() {
       const badges = [l.deal_pct >= 10 && `<span class="badge deal">${l.deal_pct}% below area</span>`,
         l.deal_flag === "check_price" && '<span class="badge check">Check price</span>',
         priceDropped(l) && '<span class="badge drop">Price dropped</span>',
-        isNew(l) && '<span class="badge new">New</span>'].filter(Boolean).join("");
+        isNew(l) && '<span class="badge new">New</span>',
+        l.stale && `<span class="badge stale">${l.days_listed}d on market</span>`].filter(Boolean).join("");
+      const mins = minutes(key(l));
+      const extras = [l.gross_yield != null && `Rent ~${rupees(l.est_rent)}/mo · ${l.gross_yield}% yield`,
+        mins != null && `${mins} min drive`,
+        l.metro_km != null && l.metro_km <= 3 && `${l.metro_km < 1 ? Math.round(l.metro_km * 1000) + " m" : l.metro_km.toFixed(1) + " km"} to ${esc(l.metro_name)} metro`]
+        .filter(Boolean).map((x) => `<span>${x}</span>`).join("");
       const more = $("#hide-dupes").checked && l.group_size > 1 ? ` · on ${l.group_size} listings` : "";
       const psf = l.price_per_sqft && l.property_type !== "pg_room"
         ? ` <small>· ₹${Math.round(l.price_per_sqft).toLocaleString("en-IN")}/sq ft</small>` : "";
-      return `<button type="button" class="card${state.selected === key(l) ? " is-active" : ""}" data-key="${esc(key(l))}">
+      return `<div class="card${state.selected === key(l) ? " is-active" : ""}" data-key="${esc(key(l))}" tabindex="0" role="button" aria-label="${esc(factsLine(l) || "Listing")}, ${esc(rupees(l.price_inr))}">
         <div class="card-media">${img ? `<img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
           : `<span class="noimg">${esc(TYPE_LABELS[l.property_type] || "")}</span>`}
-          ${badges ? `<span class="badges">${badges}</span>` : ""}</div>
+          ${badges ? `<span class="badges">${badges}</span>` : ""}
+          <button type="button" class="star" data-star="${esc(key(l))}" aria-pressed="${l.starred ? "true" : "false"}" aria-label="${l.starred ? "Remove from shortlist" : "Add to shortlist"}">${ICON_STAR}</button></div>
         <div class="card-body">
           <div class="price">${rupees(l.price_inr)}${l.price_inr != null ? per : ""}${psf}</div>
           <div class="facts">${esc(factsLine(l)) || "&nbsp;"}</div>
           <div class="where">${esc([l.project_name, l.locality].filter(Boolean).join(", "))}</div>
+          ${extras ? `<div class="extras">${extras}</div>` : ""}
           <div class="meta"><span>${esc(siteLabel(l.portal))}${more}</span><span>${l.posted_date ? `Posted ${shortDate(l.posted_date)}` : `Seen ${shortDate(l.first_seen)}`}</span></div>
-        </div></button>`;
+        </div></div>`;
     }).join("");
     $$("#cards img").forEach((img) => img.addEventListener("error", () => {
       img.replaceWith(Object.assign(document.createElement("span"), { className: "noimg", textContent: "No photo" }));
@@ -219,7 +225,9 @@ function initMap() {
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
   }).addTo(state.map);
-  state.markers = L.layerGroup().addTo(state.map);
+  // overlapping pins are grouped into a count bubble (plugin optional: plain layer if it didn't load)
+  state.markers = (L.markerClusterGroup ? L.markerClusterGroup({ maxClusterRadius: 40, showCoverageOnHover: false })
+    : L.layerGroup()).addTo(state.map);
 }
 
 function renderMarkers(rows) {
@@ -229,10 +237,11 @@ function renderMarkers(rows) {
   rows.forEach((l) => {
     if (l.lat == null || l.lng == null) return;
     const active = state.selected === key(l);
-    const m = L.circleMarker([l.lat, l.lng], {
-      radius: active ? 9 : 6, weight: active ? 3 : 1.5, color: "#fffdf9",
-      fillColor: priceDropped(l) ? "#2f6b3f" : "#a8461f", fillOpacity: .9,
-    }).bindPopup(`<b>${esc(rupees(l.price_inr))}</b><br>${esc(factsLine(l))}<br>${esc(l.locality || "")}<br>
+    const fill = (l.deal_pct ?? 0) >= 10 || priceDropped(l) ? "#2f6b3f" : "#a8461f";
+    const m = L.circleMarker([l.lat, l.lng], l.geo_approx
+      ? { radius: active ? 9 : 7, weight: 2, color: fill, dashArray: "3 3", fillColor: fill, fillOpacity: .15 }
+      : { radius: active ? 9 : 6, weight: active ? 3 : 1.5, color: "#fffdf9", fillColor: fill, fillOpacity: .9 }
+    ).bindPopup(`<b>${esc(rupees(l.price_inr))}</b><br>${esc(factsLine(l))}<br>${esc(l.locality || "")}${l.geo_approx ? "<br><i>Approximate location (area centre)</i>" : ""}<br>
       <a href="#" data-open="${esc(key(l))}">Details</a>`);
     m.on("click", () => select(key(l), { scroll: true }));
     m.addTo(state.markers);
@@ -277,14 +286,31 @@ async function openDetail(k) {
     ["Facing", d.facing], ["Furnishing", d.furnishing], ["Age", d.age], ["Possession", d.possession_status],
     ["Listed by", d.listed_by_type && d.listed_by_type[0].toUpperCase() + d.listed_by_type.slice(1)],
     ["Posted", shortDate(d.posted_date)], ["First seen", shortDate(d.first_seen)], ["Last seen", shortDate(d.last_seen)],
+    ["On market", d.days_listed != null ? `${d.days_listed} days${d.stale ? " (likely negotiable)" : ""}` : null],
+    ["Est. rent", d.est_rent ? `${rupees(d.est_rent)}/mo, ${d.gross_yield}% gross yield (from ${d.yield_n} rentals nearby)` : null],
+    ["Drive to office", minutes(k) != null ? `${minutes(k)} min (no traffic)` : null],
+    ["Nearest metro", d.metro_name ? `${d.metro_name}, ${d.metro_km} km` : null],
+    ["Location", d.geo_approx ? "Approximate (area centre)" : null],
   ].filter(([, v]) => v != null && v !== "");
+  const STATUSES = ["", "to visit", "visited", "contacted", "rejected"];
   const img = goodImage(d.image_url);
   panel.innerHTML = `
     <div class="detail-head"><h2 id="detail-title">${esc(d.title || factsLine(d) || "Listing")}</h2>
       <button type="button" class="close" id="detail-close" aria-label="Close details">${ICON_CLOSE}</button></div>
     <div class="price">${rupees(d.price_inr)}${d.price_inr != null ? per : ""}</div>
     ${img ? `<img src="${esc(img)}" alt="" referrerpolicy="no-referrer">` : ""}
+    ${d.paperwork?.length ? `<div class="chips-row">${d.paperwork.map((f) => `<span class="tag ${/^(A khata|E-khata|OC|Cauvery water)$/.test(f) ? "good" : "warn"}">${esc(f)}</span>`).join("")}</div>` : ""}
     <dl>${rows.map(([k2, v]) => `<dt>${esc(k2)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
+    <h3>Shortlist</h3>
+    <div class="note-row"><button type="button" class="secondary" id="detail-star" aria-pressed="${d.starred ? "true" : "false"}">${d.starred ? "Starred" : "Add to shortlist"}</button>
+      <label class="sr-only" for="detail-status">Status</label>
+      <select id="detail-status">${STATUSES.map((s) => `<option value="${s}"${(d.status || "") === s ? " selected" : ""}>${s ? s[0].toUpperCase() + s.slice(1) : "No status"}</option>`).join("")}</select></div>
+    <label class="sr-only" for="detail-note">Your notes</label>
+    <textarea id="detail-note" class="note-box" placeholder="Your notes: visit time, questions for the owner…">${esc(d.note || "")}</textarea>
+    <div class="note-row"><button type="button" class="secondary" id="detail-save-note">Save notes</button><span id="note-msg" class="muted" role="status"></span></div>
+    ${d.project_name && d.mode === "buy" && d.property_type !== "pg_room" ? `<h3>RERA (Karnataka)</h3>
+      <div class="rera" id="rera-box"><button type="button" class="secondary" id="rera-btn">Check "${esc(d.project_name)}" on RERA</button>
+      <p class="muted small">Downloads a few MB from the RERA site, so it's only done when you ask. Results are saved.</p></div>` : ""}
     ${d.deal_median ? `<h3>Compared with the area</h3><p class="desc">${d.deal_flag === "check_price"
       ? "This price is far from similar listings nearby. It may be a typo or a bait listing, so check it on the site."
       : `${d.deal_pct >= 0 ? `${d.deal_pct}% below` : `${-d.deal_pct}% above`} the median of ${d.deal_n} similar listings in this area (₹${Math.round(d.deal_median).toLocaleString("en-IN")} ${d.property_type === "pg_room" ? "per bed" : "per sq ft"}).`}</p>` : ""}
@@ -298,6 +324,55 @@ async function openDetail(k) {
   panel.hidden = false;
   panel.focus();
   $("#detail-close").addEventListener("click", closeDetail);
+  $("#detail-star").addEventListener("click", async (e) => {
+    const on = e.currentTarget.getAttribute("aria-pressed") !== "true";
+    await setShortlist(k, { starred: on });
+    e.currentTarget.setAttribute("aria-pressed", String(on));
+    e.currentTarget.textContent = on ? "Starred" : "Add to shortlist";
+  });
+  $("#detail-save-note").addEventListener("click", async () => {
+    await setShortlist(k, { note: $("#detail-note").value, status: $("#detail-status").value });
+    $("#note-msg").textContent = "Saved.";
+  });
+  $("#rera-btn")?.addEventListener("click", () => checkRera(d.project_name));
+}
+
+async function setShortlist(k, body) {
+  const [portal, id] = k.split(/\/(.*)/s);
+  await fetch(`/api/shortlist/${encodeURIComponent(portal)}/${encodeURIComponent(id)}`,
+    { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const row = state.listings.find((l) => key(l) === k);
+  if (row) Object.assign(row, body.starred != null ? { starred: body.starred ? 1 : 0 } : {}, body.note != null ? { note: body.note } : {},
+    body.status != null ? { status: body.status } : {});
+  renderListings();
+}
+
+async function checkRera(name) {
+  const box = $("#rera-box");
+  box.innerHTML = `<p class="muted">Checking RERA… this can take up to a minute.</p>`;
+  try {
+    const res = await fetch(`/api/rera?project=${encodeURIComponent(name)}`);
+    if (!res.ok) throw new Error();
+    const rows = await res.json();
+    box.innerHTML = rows.length ? `<ul class="history">${rows.map((r) => `<li><span>${esc(r.project_name)}<br><small class="muted">${esc(r.registration_no)} · ${esc(r.promoter || "")}</small></span>
+      <span>${esc(r.status || "")}${r.proposed_completion ? `<br><small class="muted">due ${esc(r.proposed_completion)}</small>` : ""}</span></li>`).join("")}</ul>`
+      : `<p>No RERA registration found under this name. Ask the builder for the registration number and check it on rera.karnataka.gov.in.</p>`;
+  } catch {
+    box.innerHTML = `<p>Couldn't reach the RERA site right now. Try again later.</p>`;
+  }
+}
+
+async function loadCommute(rows) {
+  if (!state.settings.office_lat) return;
+  const keys = rows.map(key).filter((k) => !(k in state.commute)).slice(0, 300);
+  if (!keys.length) return;
+  try {
+    const res = await fetch("/api/commute", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys }) });
+    if (!res.ok) return;
+    Object.assign(state.commute, await res.json());
+    keys.forEach((k) => { if (!(k in state.commute)) state.commute[k] = null; });
+    renderListings();
+  } catch { /* routing service unavailable: cards just show no drive time */ }
 }
 
 function closeDetail() {
@@ -350,6 +425,7 @@ async function pollJob() {
         <span class="chip ${esc(health || "")}">${esc(HEALTH_LABELS[health] || health || "")}</span></span>`;
     }).join("");
   if (s.status === "done" || s.status === "failed") {
+    state.finishedEmpty = Object.values(s.sites).every((x) => !x.listings);
     stopPolling();
     $("#scrape-btn").disabled = false;
     const bad = Object.entries(s.sites).filter(([, x]) => ["blocked", "error", "zero_results"].includes(x.health));
@@ -371,12 +447,51 @@ async function loadHealth() {
 }
 
 function showTab(which) {
-  const health = which === "health";
-  $("#tab-results").setAttribute("aria-selected", String(!health));
-  $("#tab-health").setAttribute("aria-selected", String(health));
-  $("#view-results").hidden = health;
-  $("#view-health").hidden = !health;
-  if (health) loadHealth(); else state.map?.invalidateSize();
+  ["results", "saved", "health"].forEach((t) => {
+    $(`#tab-${t}`).setAttribute("aria-selected", String(t === which));
+    $(`#view-${t}`).hidden = t !== which;
+  });
+  if (which === "health") loadHealth();
+  else if (which === "saved") { loadSaved(); loadSettings(); }
+  else state.map?.invalidateSize();
+}
+
+/* ---------- saved searches, alert settings, office ---------- */
+const SCHEDULE_LABELS = { off: "Off", daily: "Every day", weekly: "Every week" };
+async function loadSaved() {
+  const list = await (await fetch("/api/saved-searches")).json();
+  $("#saved-list").innerHTML = list.length ? list.map((s) => {
+    const f = s.filters;
+    const what = [f.mode === "rent" ? "Rent" : "Buy", TYPE_LABELS[f.property_type], f.bhk?.length ? `${f.bhk.join(", ")} BHK` : null,
+      f.localities?.length ? f.localities.join(", ") : "all areas", f.budget_max ? `up to ${rupees(f.budget_max)}` : null,
+      s.sites.map(siteLabel).join(" + ")].filter(Boolean).join(" · ");
+    return `<div class="saved-item" data-id="${s.id}"><div><h3>${esc(s.name)}</h3><p>${esc(what)}</p>
+        <p>${s.last_run ? `Last run ${esc(new Date(s.last_run).toLocaleString("en-IN"))}` : "Not run yet"}</p></div>
+      <label class="sr-only" for="sched-${s.id}">Schedule</label>
+      <select id="sched-${s.id}" data-sched="${s.id}">${Object.entries(SCHEDULE_LABELS).map(([v, l]) => `<option value="${v}"${s.schedule === v ? " selected" : ""}>${l}</option>`).join("")}</select>
+      <button type="button" class="secondary" data-run="${s.id}">Run now</button>
+      <button type="button" class="link" data-del="${s.id}">Delete</button></div>`;
+  }).join("") : `<p class="muted">No saved searches yet. Set up a search on the Results tab and press Save search.</p>`;
+}
+
+async function saveCurrentSearch() {
+  const f = form();
+  if (!f.sites.length) { $("#form-msg").textContent = "Tick at least one site first."; return; }
+  const name = window.prompt("Name this search", [f.bhk.length ? `${f.bhk.join("/")} BHK` : "", TYPE_LABELS[f.property_type],
+    f.mode === "rent" ? "for rent" : "to buy", f.localities.length ? `in ${f.localities.join(", ")}` : ""].filter(Boolean).join(" "));
+  if (name == null) return;
+  const res = await fetch("/api/saved-searches", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, schedule: "daily", sites: f.sites, filters: { city: f.city, mode: f.mode, property_type: f.property_type,
+      bhk: f.bhk, localities: f.localities, depth: f.depth, refresh: "quick", budget_min: f.budget_min, budget_max: f.budget_max } }) });
+  $("#form-msg").textContent = res.ok ? "Saved. It runs every day while the app is open; change that on the Saved & alerts tab."
+    : "Couldn't save this search.";
+}
+
+const SETTING_FIELDS = ["telegram_token", "telegram_chat_id", "smtp_host", "smtp_port", "smtp_user", "smtp_password", "email_to"];
+async function loadSettings() {
+  state.settings = await (await fetch("/api/settings")).json();
+  SETTING_FIELDS.forEach((k) => { const el = $(`#${k}`); if (el) el.value = state.settings[k] || ""; });
+  $("#office-msg").textContent = state.settings.office_label ? `Office: ${state.settings.office_label}` : "No office set yet.";
 }
 
 /* ---------- bookmarkable searches: ?mode=rent&type=flat&bhk=1&loc=Koramangala&depth=quick ---------- */
@@ -390,6 +505,7 @@ function prefillFromUrl() {
   q.getAll("bhk").forEach((b) => check(`input[name=bhk][value="${CSS.escape(b)}"]`));
   q.getAll("loc").forEach((l) => check(`#loc-list input[value="${CSS.escape(l)}"]`));
   updateLocSummary();
+  if (["saved", "health"].includes(q.get("tab"))) setTimeout(() => showTab(q.get("tab")), 0);
 }
 
 /* ---------- boot ---------- */
@@ -403,6 +519,9 @@ async function boot() {
   prefillFromUrl();
   refreshAvailability();
   initMap();
+  loadSettings().catch(() => {});
+  // metro stations: fetched once per city from OpenStreetMap, then cached on disk by the app
+  fetch(`/api/metro?city=${encodeURIComponent($("#city").value)}`).then((r) => r.ok && loadListings()).catch(() => {});
 
   let debounce;
   const changed = () => { state.fit = true; refreshAvailability(); clearTimeout(debounce); debounce = setTimeout(loadListings, 250); };
@@ -421,8 +540,27 @@ async function boot() {
   document.addEventListener("click", (e) => {
     const picker = $("#loc-picker");
     if (picker.open && !picker.contains(e.target)) picker.open = false;
+    const star = e.target.closest("[data-star]");
+    if (star) {
+      e.stopPropagation();
+      const on = star.getAttribute("aria-pressed") !== "true";
+      setShortlist(star.dataset.star, { starred: on });
+      return;
+    }
     const card = e.target.closest(".card");
     if (card) select(card.dataset.key);
+    const run = e.target.closest("[data-run]");
+    if (run) {
+      fetch(`/api/saved-searches/${run.dataset.run}/run`, { method: "POST" }).then(async (r) => {
+        const b = await r.json().catch(() => ({}));
+        run.textContent = r.ok ? "Started" : r.status === 409 ? "Busy, try later" : "Failed";
+        if (r.ok) { state.jobId = b.job_id; stopPolling(); state.timers.push(setInterval(pollJob, 2000)); }
+      });
+    }
+    const del = e.target.closest("[data-del]");
+    if (del && window.confirm("Delete this saved search?")) {
+      fetch(`/api/saved-searches/${del.dataset.del}`, { method: "DELETE" }).then(loadSaved);
+    }
     const link = e.target.closest("[data-open]");
     if (link) { e.preventDefault(); select(link.dataset.open, { scroll: true }); }
   });
@@ -433,6 +571,41 @@ async function boot() {
   $("#hide-dupes").addEventListener("change", renderListings);
   $("#tab-results").addEventListener("click", () => showTab("results"));
   $("#tab-health").addEventListener("click", () => showTab("health"));
+  $("#tab-saved").addEventListener("click", () => showTab("saved"));
+  $("#starred-only").addEventListener("change", loadListings);
+  $("#save-search-btn").addEventListener("click", saveCurrentSearch);
+  document.addEventListener("keydown", (e) => {
+    const card = e.target.closest?.(".card");
+    if (card && (e.key === "Enter" || e.key === " ") && !e.target.closest("[data-star]")) { e.preventDefault(); select(card.dataset.key); }
+  });
+  document.addEventListener("change", (e) => {
+    const sel = e.target.closest("[data-sched]");
+    if (sel) fetch(`/api/saved-searches/${sel.dataset.sched}`, { method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ schedule: sel.value }) });
+  });
+  $("#alert-settings").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const body = Object.fromEntries(SETTING_FIELDS.map((k) => [k, $(`#${k}`).value]));
+    const res = await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    $("#settings-msg").textContent = res.ok ? "Saved." : "Couldn't save.";
+    loadSettings();
+  });
+  $("#test-alert").addEventListener("click", async () => {
+    const res = await fetch("/api/settings/test-alert", { method: "POST" });
+    const b = await res.json().catch(() => ({}));
+    $("#settings-msg").textContent = res.ok ? `Test sent by ${b.sent.join(" and ")}.` : (b.detail || "Couldn't send. Check the settings.");
+  });
+  $("#office-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("#office-msg").textContent = "Looking it up…";
+    const res = await fetch("/api/settings/office", { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: $("#office-query").value }) });
+    const b = await res.json().catch(() => ({}));
+    if (!res.ok) { $("#office-msg").textContent = b.detail || "Couldn't find that place."; return; }
+    state.commute = {};
+    await loadSettings();
+    loadListings();
+  });
   loadListings();
 }
 

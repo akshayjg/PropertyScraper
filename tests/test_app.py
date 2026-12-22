@@ -237,3 +237,9 @@ def test_rera_lookup_cached(tmp_path):
     assert c.get("/api/rera", params={"project": "Embassy Glade"}).json()[0]["registration_no"] == "PRM/KA/RERA/1"
     c.get("/api/rera", params={"project": "embassy glade "})
     assert calls == ["Embassy Glade"]
+
+def test_metro_route_reports_unreachable_service(tmp_path):
+    def down(url): raise OSError("unreachable")
+    c, p, _ = client2(tmp_path, geo_get=down)
+    r = c.get("/api/metro", params={"city": "bengaluru"})
+    assert r.status_code == 502 and "metro" in r.json()["detail"].lower()

@@ -389,7 +389,10 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
     def metro(city: str):
         if city not in CITIES:
             raise HTTPException(422, "unknown city")
-        return {"stations": len(geo.metro_stations(city, CITIES[city]["center"], str(data_dir), geo_get))}
+        try:
+            return {"stations": len(geo.metro_stations(city, CITIES[city]["center"], str(data_dir), geo_get))}
+        except (OSError, ValueError) as e:
+            raise HTTPException(502, f"couldn't load metro stations from OpenStreetMap right now ({e})")
 
     # ---- RERA ------------------------------------------------------------------------------------------
     @app.get("/api/rera")

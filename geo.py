@@ -4,13 +4,15 @@ All three ask for light, identified use: one request at a time, a descriptive Us
 """
 import json
 import math
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
 UA = "PropertyScraper/1.0 (personal, local tool)"
 NOMINATIM = "https://nominatim.openstreetmap.org/search?"
-OVERPASS = "https://overpass-api.de/api/interpreter?data="
+OVERPASS_MIRRORS = ("https://overpass-api.de/api/interpreter?data=", "https://overpass.kumi.systems/api/interpreter?data=",
+                    "https://overpass.private.coffee/api/interpreter?data=")  # the main server sometimes refuses with 406
 OSRM = "https://router.project-osrm.org/table/v1/driving/"
 METRO_RADIUS_DEG = 0.35  # search box around the city centre (~35-40 km)
 
@@ -22,11 +24,17 @@ def get_json(url):
 
 
 def geocode(query, get=get_json):
-    hits = get(NOMINATIM + urllib.parse.urlencode({"q": query, "format": "json", "limit": 1, "countrycodes": "in"}))
-    if not hits:
-        return None
-    h = hits[0]
-    return float(h["lat"]), float(h["lon"]), h.get("display_name", query)
+    """Nominatim is strict about long addresses, so retry with the first part alone (1 s apart, per its usage policy)."""
+    parts = [p.strip() for p in query.split(",") if p.strip()]
+    tries = [query] + ([parts[0]] if len(parts) > 1 else [])
+    for i, q in enumerate(tries):
+        if i:
+            time.sleep(1.1)
+        hits = get(NOMINATIM + urllib.parse.urlencode({"q": q, "format": "json", "limit": 1, "countrycodes": "in"}))
+        if hits:
+            h = hits[0]
+            return float(h["lat"]), float(h["lon"]), h.get("display_name", q)
+    return None
 
 
 def metro_stations(city, center, data_dir="data", get=get_json):
@@ -36,14 +44,24 @@ def metro_stations(city, center, data_dir="data", get=get_json):
     lat, lng, d = center[0], center[1], METRO_RADIUS_DEG
     q = (f'[out:json][timeout:60];(node["railway"="station"]["station"="subway"]({lat-d},{lng-d},{lat+d},{lng+d});'
          f'node["railway"="station"]["subway"="yes"]({lat-d},{lng-d},{lat+d},{lng+d}););out;')
+    result, last_error = None, None
+    for mirror in OVERPASS_MIRRORS:
+        try:
+            result = get(mirror + urllib.parse.quote(q))
+            break
+        except OSError as e:  # HTTPError and URLError are OSErrors
+            last_error = e
+    if result is None:
+        raise last_error
     stations, seen = [], set()
-    for e in get(OVERPASS + urllib.parse.quote(q)).get("elements", []):
+    for e in result.get("elements", []):
         name = (e.get("tags") or {}).get("name")
         if name and name not in seen:
             seen.add(name)
             stations.append({"name": name, "lat": e["lat"], "lng": e["lon"]})
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps(stations, ensure_ascii=False), encoding="utf-8")
+    if stations:  # an empty answer (e.g. a server timeout) is retried next time instead of cached
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(stations, ensure_ascii=False), encoding="utf-8")
     return stations
 
 
