@@ -25,7 +25,8 @@ URLS = {  # {bhk} is "<n>bhk-" or "" ; {slug} is "koramangala_bangalore" ; {hslu
     ("buy", "flat"): "/{bhk}flats-for-sale-in-{slug}",
 }
 SEARCHED = "_searched_locality"  # set by iter_pages on each record
-HOUSE_DEFAULT_BHK = (1, 2, 3, 4)  # house pages need a BHK in the URL
+HOUSE_DEFAULT_BHK = (1, 2, 3, 4)
+GENERIC_SOCIETY = {"standalone building", "independent house", "na", ""}  # house pages need a BHK in the URL
 FLIGHT_PUSH = re.compile(r'self\.__next_f\.push\(\[1,(".*?")\]\)</script>', re.S)
 APPSTATE = "nb.appState ="
 BUILDING_TYPE = {"AP": "flat", "IH": "house_villa", "IF": "builder_floor", "GC": "house_villa"}
@@ -95,7 +96,8 @@ def parse(rec, query: SearchQuery) -> Listing:
     l = Listing(portal=NAME, listing_id=str(rec["id"]), url=BASE_URL + str(rec.get("detailUrl") or ""),
                 mode=query.mode, city=query.city, property_type=ptype,
                 title=_str(rec.get("propertyTitle") or rec.get("title")),
-                project_name=_str(rec.get("society")), locality=_locality(rec, query, searched_locality),
+                project_name=None if str(rec.get("society", "")).strip().lower() in GENERIC_SOCIETY else _str(rec.get("society")),
+                locality=_locality(rec, query, searched_locality),
                 sub_locality=_str(rec.get("nbLocality")), lat=_float(rec.get("latitude")) or None,
                 lng=_float(rec.get("longitude")) or None, image_url=_str(rec.get("thumbnailImage")),
                 floor=_str(rec.get("floor")), total_floors=_int(rec.get("totalFloor")),

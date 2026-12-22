@@ -106,3 +106,7 @@ def test_unknown_locality_redirect_is_empty_not_a_warning():
     f = FakeFetcher(html("rent_flight"), redirect_to="https://www.nobroker.in/flats-for-rent-in-some-project-prjtl")
     pages = list(nb.iter_pages(RENT, f, None, "Atlantis"))
     assert pages[0][1].records == [] and pages[0][1].total == 0
+
+def test_generic_society_name_is_not_a_project():
+    rec = dict(nb.extract(html("rent_flight"))[0][0], society="standalone building")
+    assert nb.parse(rec, RENT).project_name is None
