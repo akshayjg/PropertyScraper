@@ -130,3 +130,13 @@ def test_page_without_count_uses_card_count():
     body = f'<html><body><div class="list-view-box">{pg_card_html()}{pg_card_html()}</div></body></html>'
     pages = list(sy.iter_pages(PG, FakeFetcher(body), None, "Koramangala"))
     assert len(pages) == 1 and pages[0][1].total == 2 and len(pages[0][1].records) == 2
+
+def test_link_off_site_or_missing_id_is_rejected():
+    import pytest
+    rec = dict(sy.extract(html("sale_p1"))[0][0])
+    with pytest.raises(ValueError):
+        sy.parse(dict(rec, url="javascript:alert(1)"), BUY)
+    with pytest.raises(ValueError):
+        sy.parse(dict(rec, url="https://evil.example/x"), BUY)
+    with pytest.raises(ValueError):
+        sy.parse(dict(rec, id=None), BUY)

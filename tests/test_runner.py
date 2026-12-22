@@ -5,7 +5,7 @@ from scraper.models import SearchQuery, Page, Listing
 from scraper.fetch import Blocked
 
 def fake_site(pages, name="fake", block_after=None, supports=("flat",)):
-    m = types.SimpleNamespace(NAME=name, LABEL=name, BASE_URL="https://f", SUPPORTS={"rent": supports})
+    m = types.SimpleNamespace(NAME=name, LABEL=name, BASE_URL="https://f", SUPPORTS={"rent": supports}, NEWEST_FIRST=True)
     m.calls = []
     def iter_pages(q, f, start, locality=None):
         m.calls.append((start, locality))
@@ -167,3 +167,26 @@ def test_site_not_configured_for_city_is_skipped(tmp_path):
     site.supports_city = lambda city: False
     p, c, j = setup(tmp_path, site)
     assert run(j, p, tmp_path, site) == {"fake": "skipped_unsupported"} and site.calls == []
+
+
+def test_quick_refresh_keeps_going_on_sites_not_sorted_newest_first(tmp_path):
+    site = fake_site([[1, 2], [3], [4]])
+    p, c, j = setup(tmp_path, site)
+    run(j, p, tmp_path, site)
+    site2 = fake_site([[1, 2], [3], [5]]); site2.NEWEST_FIRST = False
+    j2 = db.create_job(c, SearchQuery("bengaluru", "rent", "flat", refresh="quick"), ["fake"])
+    run(j2, p, tmp_path, site2)
+    assert len(db.query_listings(c, city="bengaluru", mode="rent")) == 5
+
+def test_one_empty_page_does_not_end_the_walk_but_three_do(tmp_path):
+    site = fake_site([[1], ["bad"], [2], ["bad"], ["bad"], ["bad"], [3]])
+    p, c, j = setup(tmp_path, site)
+    run(j, p, tmp_path, site)
+    ids = sorted(r["listing_id"] for r in db.query_listings(c, city="bengaluru", mode="rent"))
+    assert ids == ["1", "2"]
+
+def test_repeating_pages_stop_instead_of_looping(tmp_path):
+    site = fake_site([[1, 2]] * 50)
+    p, c, j = setup(tmp_path, site)
+    run(j, p, tmp_path, site)
+    assert c.execute("select max(page) from job_progress where job_id=?", (j,)).fetchone()[0] == 2

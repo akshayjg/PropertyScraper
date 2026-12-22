@@ -16,6 +16,7 @@ from scraper.fetch import Blocked, Fetcher, RobotsDisallowed, purge_old_raw, sav
 from scraper.models import SearchQuery
 
 log = logging.getLogger("runner")
+MAX_EMPTY_PAGES = 3  # this many empty pages in a row ends a search (layout change or soft block)
 
 
 def _now() -> str:
@@ -32,8 +33,9 @@ def _run_site(mod, query, job_id, conn, lock, fetcher, data_dir) -> str:
         if prev is not None and prev[1] is None:
             continue  # this search already finished in an earlier run of the job
         start = (prev[0] + 1, prev[1]) if prev else None
+        empty_run, seen_here = 0, set()
         for page_no, page in mod.iter_pages(query, fetcher, start, locality):
-            parsed, new = 0, 0
+            parsed, new, ids = 0, 0, []
             for rec in page.records:
                 try:
                     listing = mod.parse(rec, query)
@@ -45,19 +47,29 @@ def _run_site(mod, query, job_id, conn, lock, fetcher, data_dir) -> str:
                     new += db.upsert_listing(conn, listing, _now())
                     db.mark_seen(conn, job_id, mod.NAME, listing.listing_id)  # distinct, and survives resumes
                 parsed += 1
+                ids.append(listing.listing_id)
             with lock:
                 db.save_progress(conn, job_id, mod.NAME, key, page_no, page.cursor, parsed)
             log.info("%s %s page %s: %s listings (new %s)", mod.NAME, locality or "", page_no, parsed, new)
+            stop = None
             if parsed == 0 and page.total != 0:  # site says there are results (or can't tell) but we got none
-                warned = True
+                warned, empty_run = True, empty_run + 1
                 log.warning("%s page %s: 0 listings parsed, site reports %s - layout change or soft block?",
                             mod.NAME, page_no, page.total)
                 save_raw(data_dir, mod.NAME, "zero_results", page.raw)
+                if empty_run >= MAX_EMPTY_PAGES:  # one empty area in a city walk is fine; a run of them is not
+                    stop = f"{MAX_EMPTY_PAGES} empty pages in a row"
+            else:
+                empty_run = 0
+            if ids and all(i in seen_here for i in ids):  # e.g. a site sending page 1 again for every page number
+                stop = "the page repeats earlier listings"
+            seen_here.update(ids)
+            if (stop is None and query.refresh == "quick" and getattr(mod, "NEWEST_FIRST", False)
+                    and parsed and new == 0):
+                stop = "quick refresh: everything on this page is already known"
+            if stop:
+                log.info("%s %s: stopping at page %s (%s)", mod.NAME, locality or "", page_no, stop)
                 with lock:  # a deliberate stop is final: a resume must not page past it
-                    db.save_progress(conn, job_id, mod.NAME, key, page_no, None, parsed)
-                break
-            if query.refresh == "quick" and parsed and new == 0:
-                with lock:  # newest-first and everything here is already known
                     db.save_progress(conn, job_id, mod.NAME, key, page_no, None, parsed)
                 break
     status = "zero_results" if warned else "ok"  # one broken area is worth reporting even if others worked

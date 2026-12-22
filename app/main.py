@@ -97,6 +97,8 @@ def _validate(j: JobIn) -> None:
         bad(f"none of the chosen sites cover {CITIES[j.city]['label']}")
     if not any(j.property_type in SITES[s].SUPPORTS.get(j.mode, ()) for s in j.sites):
         bad(f"none of the chosen sites list {j.property_type} for {j.mode}")
+    if not any(SITES[s].supports_city(j.city) and j.property_type in SITES[s].SUPPORTS.get(j.mode, ()) for s in j.sites):
+        bad(f"none of the chosen sites list {j.property_type} for {j.mode} in {CITIES[j.city]['label']}")
 
 
 SECRET_SETTINGS = {"telegram_token", "smtp_password"}
@@ -118,11 +120,14 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
     data_dir.mkdir(parents=True, exist_ok=True)
     db.connect(db_path).close()
     geo_get = geo_get or geo.get_json
+    rera_lock, osrm_lock = threading.Lock(), threading.Lock()  # one request at a time to RERA and to OSRM
     if rera_lookup is None:
+        from scraper import rera
+        from scraper.fetch import Fetcher
+        rera_fetcher = Fetcher(rera.NAME, rera.BASE_URL, data_dir=str(data_dir))  # one fetcher: one pacing clock
+
         def rera_lookup(name):
-            from scraper import rera
-            from scraper.fetch import Fetcher
-            return rera.lookup_project(name, Fetcher(rera.NAME, rera.BASE_URL, data_dir=str(data_dir)))
+            return rera.lookup_project(name, rera_fetcher)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -324,7 +329,8 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
                     alerts.tick(c, spawn=lambda j: spawn(j, db_path),
                                 now=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                                 analyse=lambda city, mode: list(_analysed(c, city, mode).values()),
-                                notify=lambda text: alerts.send(db.get_settings(c), text), alive=pid_alive)
+                                notify=lambda text: alerts.send(db.get_settings(c), text), alive=pid_alive,
+                                dead=runner_dead)
             except Exception:  # a failed alert must not stop future runs
                 import logging
                 logging.getLogger("scheduler").exception("scheduler tick failed")
@@ -352,7 +358,10 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
 
     @app.put("/api/settings/office")
     def set_office(body: dict):
-        hit = geo.geocode(str(body.get("query", "")).strip(), geo_get) if str(body.get("query", "")).strip() else None
+        try:
+            hit = geo.geocode(str(body.get("query", "")).strip(), geo_get) if str(body.get("query", "")).strip() else None
+        except (OSError, ValueError) as e:
+            raise HTTPException(502, f"the map search service isn't answering right now ({e})")
         if hit is None:
             raise HTTPException(422, "couldn't find that place; try adding the area and city")
         c = conn()
@@ -379,13 +388,18 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
                 todo.append((k, portal, lid, (row["lat"], row["lng"])))
             else:
                 out[k] = None
-        for i in range(0, len(todo), 90):  # OSRM's public server takes ~100 points per request
-            batch = todo[i:i + 90]
-            for (k, portal, lid, _), mins in zip(batch, geo.drive_minutes(office, [b[3] for b in batch], geo_get)):
-                out[k] = mins
-                if mins is not None:
-                    c.execute("INSERT OR REPLACE INTO commute VALUES (?,?,?,?)", (portal, lid, okey, mins))
-        c.commit()
+        with osrm_lock:
+            for i in range(0, len(todo), 90):  # OSRM's public server takes ~100 points per request
+                batch = todo[i:i + 90]
+                try:
+                    mins_list = geo.drive_minutes(office, [b[3] for b in batch], geo_get)
+                except (OSError, ValueError) as e:
+                    raise HTTPException(502, f"the routing service isn't answering right now ({e})")
+                for (k, portal, lid, _), mins in zip(batch, mins_list):
+                    out[k] = mins
+                    if mins is not None:
+                        c.execute("INSERT OR REPLACE INTO commute VALUES (?,?,?,?)", (portal, lid, okey, mins))
+                c.commit()  # keep what's done even if a later batch fails
         return out
 
     @app.get("/api/metro")
@@ -407,7 +421,11 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
         hit = c.execute("SELECT result_json FROM rera_cache WHERE name=?", (name.lower(),)).fetchone()
         if hit:
             return json.loads(hit["result_json"])
-        result = rera_lookup(name)
+        with rera_lock:
+            try:
+                result = rera_lookup(name)
+            except Exception as e:  # network trouble or a block: tell the page, cache nothing
+                raise HTTPException(502, f"couldn't check RERA right now ({e})")
         c.execute("INSERT OR REPLACE INTO rera_cache VALUES (?,?,?)",
                   (name.lower(), json.dumps(result), datetime.now(timezone.utc).isoformat(timespec="seconds")))
         c.commit()

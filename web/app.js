@@ -41,6 +41,7 @@ function shortDate(iso) {
 function key(l) { return `${l.portal}/${l.listing_id}`; }
 function siteLabel(name) { return state.meta.sites.find((s) => s.name === name)?.label ?? name; }
 function goodImage(u) { return u && /^https?:\/\//.test(u) ? u : null; }
+function safeUrl(u) { return /^https?:\/\//i.test(String(u || "")) ? u : "#"; }
 function priceDropped(l) { return l.prev_price != null && l.price_inr != null && l.price_inr < l.prev_price; }
 function minutes(k) { const m = state.commute[k]; return m == null ? null : m; }
 function isNew(l) { return l.first_seen && Date.now() - new Date(l.first_seen) < 24 * 3600e3; }
@@ -202,7 +203,7 @@ function renderListings() {
       const more = $("#hide-dupes").checked && l.group_size > 1 ? ` · on ${l.group_size} listings` : "";
       const psf = l.price_per_sqft && l.property_type !== "pg_room"
         ? ` <small>· ₹${Math.round(l.price_per_sqft).toLocaleString("en-IN")}/sq ft</small>` : "";
-      return `<div class="card${state.selected === key(l) ? " is-active" : ""}" data-key="${esc(key(l))}" tabindex="0" role="button" aria-label="${esc(factsLine(l) || "Listing")}, ${esc(rupees(l.price_inr))}">
+      return `<div class="card${state.selected === key(l) ? " is-active" : ""}" data-key="${esc(key(l))}" tabindex="0" aria-label="${esc(factsLine(l) || "Listing")}, ${esc(rupees(l.price_inr))}">
         <div class="card-media">${img ? `<img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
           : `<span class="noimg">${esc(TYPE_LABELS[l.property_type] || "")}</span>`}
           ${badges ? `<span class="badges">${badges}</span>` : ""}
@@ -319,12 +320,12 @@ async function openDetail(k) {
       ? "This price is far from similar listings nearby. It may be a typo or a bait listing, so check it on the site."
       : `${d.deal_pct >= 0 ? `${d.deal_pct}% below` : `${-d.deal_pct}% above`} the median of ${d.deal_n} similar listings in this area (₹${Math.round(d.deal_median).toLocaleString("en-IN")} ${d.property_type === "pg_room" ? "per bed" : "per sq ft"}).`}</p>` : ""}
     ${d.duplicates?.length ? `<h3>Same flat elsewhere</h3><ul class="history">${d.duplicates.map((m) =>
-      `<li><a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">${esc(siteLabel(m.portal))}</a><span>${rupees(m.price_inr)}</span></li>`).join("")}</ul>` : ""}
+      `<li><a href="${esc(safeUrl(m.url))}" target="_blank" rel="noopener noreferrer">${esc(siteLabel(m.portal))}</a><span>${rupees(m.price_inr)}</span></li>`).join("")}</ul>` : ""}
     ${d.amenities?.length ? `<h3>Amenities</h3><p class="desc">${esc(d.amenities.join(", "))}</p>` : ""}
     ${d.description ? `<h3>Description</h3><p class="desc">${esc(d.description)}</p>` : ""}
     <h3>Price history</h3>
     <ul class="history">${d.price_history.map((h) => `<li><span>${shortDate(h.seen_at) || esc(h.seen_at)}</span><span>${rupees(h.price_inr)}</span></li>`).join("")}</ul>
-    <a class="open-link" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open on ${esc(siteLabel(d.portal))} ${ICON_OUT}</a>`;
+    <a class="open-link" href="${esc(safeUrl(d.url))}" target="_blank" rel="noopener noreferrer">Open on ${esc(siteLabel(d.portal))} ${ICON_OUT}</a>`;
   panel.hidden = false;
   panel.focus();
   $("#detail-close").addEventListener("click", closeDetail);
@@ -366,17 +367,20 @@ async function checkRera(name) {
   }
 }
 
+let commuteBusy = false;
 async function loadCommute(rows) {
-  if (!state.settings.office_lat) return;
+  // one request at a time (the free routing server asks for that); failures are remembered as "no time"
+  if (!state.settings.office_lat || commuteBusy) return;
   const keys = rows.map(key).filter((k) => !(k in state.commute)).slice(0, 300);
   if (!keys.length) return;
+  commuteBusy = true;
   try {
     const res = await fetch("/api/commute", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys }) });
-    if (!res.ok) return;
-    Object.assign(state.commute, await res.json());
-    keys.forEach((k) => { if (!(k in state.commute)) state.commute[k] = null; });
-    renderListings();
+    if (res.ok) Object.assign(state.commute, await res.json());
   } catch { /* routing service unavailable: cards just show no drive time */ }
+  keys.forEach((k) => { if (!(k in state.commute)) state.commute[k] = null; });
+  commuteBusy = false;
+  renderListings();
 }
 
 function closeDetail() {

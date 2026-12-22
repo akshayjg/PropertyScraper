@@ -19,7 +19,7 @@ METRO_RADIUS_DEG = 0.35  # search box around the city centre (~35-40 km)
 
 def get_json(url):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "en-IN"})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with urllib.request.urlopen(req, timeout=60 if "/interpreter" in url else 20) as r:  # Overpass is slow
         return json.loads(r.read().decode("utf-8"))
 
 

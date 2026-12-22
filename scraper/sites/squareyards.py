@@ -121,7 +121,10 @@ def parse(rec, query: SearchQuery) -> Listing:
     ptype = "pg_room" if query.property_type == "pg_room" else TYPES.get(
         str(rec.get("ptype") or "").strip().lower(), query.property_type)
     image = _str(rec.get("image"))
-    l = Listing(portal=NAME, listing_id=str(rec["id"]), url=urljoin(BASE_URL, rec.get("url") or ""),
+    url = urljoin(BASE_URL, rec.get("url") or "")
+    if not rec.get("id") or not url.startswith(BASE_URL + "/"):  # no id, or a link off the site: skip the card
+        raise ValueError(f"card without a usable id or link: {rec.get('id')!r} {url[:60]!r}")
+    l = Listing(portal=NAME, listing_id=str(rec["id"]), url=url,
                 mode=query.mode, city=query.city, property_type=ptype, title=_str(rec.get("title")),
                 project_name=_str(rec.get("project")),
                 locality=_str((rec.get("locality") or "").split(",")[0]),

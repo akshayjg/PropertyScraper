@@ -67,3 +67,37 @@ def test_tick_does_not_start_while_another_job_runs(tmp_path):
     spawned = []
     alerts.tick(c, spawn=spawned.append, now=NOW, analyse=lambda *a: [], notify=lambda t: None, alive=lambda pid: True)
     assert spawned == []
+
+def test_failing_channel_does_not_repeat_alerts_or_stop_scheduler(tmp_path):
+    p = str(tmp_path / "t.db"); c = db.connect(p)
+    sid = db.save_search(c, "a", S()["filters"], ["magicbricks"], "daily")
+    spawned, sent = [], []
+    def notify(text):
+        sent.append(text); raise OSError("smtp login failed")
+    rows = lambda city, mode: [row(1, first_seen="2026-12-22T09:30:00+00:00", last_seen="2026-12-22T09:30:00+00:00")]
+    alerts.tick(c, spawn=spawned.append, now=NOW, analyse=rows, notify=notify, alive=lambda pid: False)
+    db.set_job_status(c, spawned[0], "done")
+    alerts.tick(c, spawn=spawned.append, now=NOW, analyse=rows, notify=notify, alive=lambda pid: False)
+    alerts.tick(c, spawn=spawned.append, now=NOW, analyse=rows, notify=notify, alive=lambda pid: False)
+    assert len(sent) == 1
+    assert db.saved_searches(c)[0]["notified_job_id"] == spawned[0]
+
+def test_send_keeps_going_when_one_channel_fails():
+    class BadSMTP:
+        def __init__(self, *a, **k): pass
+        def login(self, *a): raise OSError("bad password")
+        def quit(self): pass
+    sent = []
+    used = alerts.send({"telegram_token": "T", "telegram_chat_id": "C", "smtp_host": "h", "email_to": "x@y.z", "smtp_user": "u"},
+                       "hi", post=lambda u, d: sent.append(u), smtp=BadSMTP)
+    assert used == ["telegram"] and len(sent) == 1
+
+def test_dead_job_is_failed_and_scheduler_continues(tmp_path):
+    p = str(tmp_path / "t.db"); c = db.connect(p)
+    db.save_search(c, "a", S()["filters"], ["magicbricks"], "daily")
+    from scraper.models import SearchQuery
+    stuck = db.create_job(c, SearchQuery("bengaluru", "rent", "flat"), ["magicbricks"])   # queued, never started
+    spawned = []
+    alerts.tick(c, spawn=spawned.append, now=NOW, analyse=lambda *a: [], notify=lambda t: None, alive=lambda pid: False,
+                dead=lambda row: row["id"] == stuck)
+    assert c.execute("select status from jobs where id=?", (stuck,)).fetchone()[0] == "failed" and len(spawned) == 1

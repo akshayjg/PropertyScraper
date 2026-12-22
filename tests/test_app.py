@@ -251,3 +251,34 @@ def test_meta_lists_sites_per_city_and_rejects_unsupported_city_site(tmp_path, m
     from scraper.sites import SITES
     monkeypatch.setattr(SITES["magicbricks"], "supports_city", lambda city: False)
     assert c.post("/api/jobs", json=BODY).status_code == 422
+
+def test_rera_lookups_run_one_at_a_time_and_errors_are_502_not_cached(tmp_path):
+    import threading, time
+    active, peak, calls = [0], [0], []
+    def lookup(name):
+        calls.append(name)
+        if name == "Broken":
+            raise OSError("rera down")
+        active[0] += 1; peak[0] = max(peak[0], active[0]); time.sleep(0.2); active[0] -= 1
+        return []
+    c, p, _ = client2(tmp_path, rera_lookup=lookup)
+    ts = [threading.Thread(target=lambda n=n: c.get("/api/rera", params={"project": n})) for n in ("A", "B")]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert peak[0] == 1
+    assert c.get("/api/rera", params={"project": "Broken"}).status_code == 502
+    c.get("/api/rera", params={"project": "Broken"})
+    assert calls.count("Broken") == 2
+
+def test_office_and_commute_service_failures_are_502(tmp_path):
+    def down(url): raise OSError("unreachable")
+    c, p, _ = client2(tmp_path, geo_get=down)
+    assert c.put("/api/settings/office", json={"query": "Koramangala"}).status_code == 502
+    db.set_setting(db.connect(p), "office_lat", "12.9"); db.set_setting(db.connect(p), "office_lng", "77.6")
+    seed_one(p)
+    assert c.post("/api/commute", json={"keys": ["magicbricks/1"]}).status_code == 502
+
+def test_rejects_when_no_single_site_covers_both_city_and_type(tmp_path):
+    c, p, _ = client2(tmp_path)
+    body = {**BODY, "city": "pune", "localities": [], "mode": "buy", "property_type": "plot", "bhk": [],
+            "sites": ["nobroker", "commonfloor"]}   # NoBroker covers Pune but not plots; CommonFloor has plots but not Pune
+    assert c.post("/api/jobs", json=body).status_code == 422

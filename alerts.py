@@ -3,6 +3,7 @@
 The web app calls tick() once a minute. Only one scrape runs at a time, so a due search waits for a free slot.
 """
 import json
+import logging
 import smtplib
 import urllib.parse
 import urllib.request
@@ -12,6 +13,7 @@ from email.message import EmailMessage
 import db
 from scraper.models import SearchQuery
 
+log = logging.getLogger("alerts")
 EVERY = {"daily": timedelta(days=1), "weekly": timedelta(days=7)}
 GOOD_DEAL_PCT, MAX_LINES = 15, 8
 
@@ -85,36 +87,54 @@ def send(settings, text, post=None, smtp=None) -> list[str]:
     """Send to every configured channel; returns the channels used."""
     used = []
     if settings.get("telegram_token") and settings.get("telegram_chat_id"):
-        (post or _post)(f"https://api.telegram.org/bot{settings['telegram_token']}/sendMessage",
-                        {"chat_id": settings["telegram_chat_id"], "text": text, "disable_web_page_preview": "true"})
-        used.append("telegram")
-    if settings.get("smtp_host") and settings.get("email_to"):
-        msg = EmailMessage()
-        msg["Subject"], msg["From"], msg["To"] = "Property alert", settings.get("smtp_user") or settings["email_to"], settings["email_to"]
-        msg.set_content(text)
-        server = (smtp or smtplib.SMTP_SSL)(settings["smtp_host"], int(settings.get("smtp_port") or 465), timeout=30)
         try:
-            if settings.get("smtp_user"):
-                server.login(settings["smtp_user"], settings.get("smtp_password") or "")
-            server.send_message(msg)
-        finally:
-            server.quit()
-        used.append("email")
+            (post or _post)(f"https://api.telegram.org/bot{settings['telegram_token']}/sendMessage",
+                            {"chat_id": settings["telegram_chat_id"], "text": text, "disable_web_page_preview": "true"})
+            used.append("telegram")
+        except Exception as e:  # one broken channel must not stop the other
+            log.warning("telegram alert failed: %s", e)
+    if settings.get("smtp_host") and settings.get("email_to"):
+        try:
+            _send_email(settings, text, smtp)
+            used.append("email")
+        except Exception as e:
+            log.warning("email alert failed: %s", e)
     return used
 
 
-def tick(conn, *, spawn, now, analyse, notify, alive) -> None:
+def _send_email(settings, text, smtp=None):
+    msg = EmailMessage()
+    msg["Subject"], msg["From"], msg["To"] = "Property alert", settings.get("smtp_user") or settings["email_to"], settings["email_to"]
+    msg.set_content(text)
+    server = (smtp or smtplib.SMTP_SSL)(settings["smtp_host"], int(settings.get("smtp_port") or 465), timeout=30)
+    try:
+        if settings.get("smtp_user"):
+            server.login(settings["smtp_user"], settings.get("smtp_password") or "")
+        server.send_message(msg)
+    finally:
+        server.quit()
+
+
+def tick(conn, *, spawn, now, analyse, notify, alive, dead=None) -> None:
     """One scheduler step: send alerts for finished runs, then start at most one due search if nothing is running."""
+    dead = dead or (lambda row: row["pid"] is not None and not alive(row["pid"]))
+    running = db.running_job(conn)
+    if running is not None and dead(running):  # crashed or never started: close it so it can be alerted on
+        db.set_job_status(conn, running["id"], "failed")
+        running = None
     for s in db.saved_searches(conn):
         if s["last_job_id"] and s["notified_job_id"] != s["last_job_id"]:
             job = conn.execute("SELECT status FROM jobs WHERE id=?", (s["last_job_id"],)).fetchone()
             if job and job["status"] in ("done", "failed"):
-                text = build_alert(s, s["last_run"], analyse(s["filters"]["city"], s["filters"]["mode"]))
-                if text:
-                    notify(text)
+                # marked first: a failing channel must never make the same alert repeat every minute
                 db.update_saved_search(conn, s["id"], notified_job_id=s["last_job_id"])
-    running = db.running_job(conn)
-    if running is not None and (running["pid"] is None or alive(running["pid"])):
+                try:
+                    text = build_alert(s, s["last_run"], analyse(s["filters"]["city"], s["filters"]["mode"]))
+                    if text:
+                        notify(text)
+                except Exception as e:
+                    log.warning("alert for %r failed: %s", s["name"], e)
+    if running is not None:
         return
     for s in db.saved_searches(conn):
         if is_due(s, now):

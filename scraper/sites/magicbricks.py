@@ -26,6 +26,7 @@ TYPE_CODES = {"flat": "10002,10021,10022,10020", "builder_floor": "10003",
 CODE_TO_TYPE = {"10002": "flat", "10021": "flat", "10022": "flat", "10020": "flat",
                 "10003": "builder_floor", "10001": "house_villa", "10017": "house_villa", "10000": "plot"}
 SORT = {"full": "premiumRecent", "quick": "postRecency"}
+NEWEST_FIRST = True  # quick refresh sorts newest first, so an all-known page means the rest is known too
 CURSOR_KEYS = ("groupstart", "offset", "maxOffset")
 PAGE_SIZE = 30
 
