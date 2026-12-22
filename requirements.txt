@@ -3,4 +3,4 @@ fastapi==0.168.4
 uvicorn[standard]
 selectolax
 pytest
-httpx
+httpx2

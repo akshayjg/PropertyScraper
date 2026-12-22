@@ -1,0 +1,85 @@
+import os, subprocess, sys
+from fastapi.testclient import TestClient
+import db
+from app.main import create_app, pid_alive
+from scraper.models import Listing
+
+def client(tmp_path, spawned):
+    p = str(tmp_path / "t.db"); db.connect(p)
+    return TestClient(create_app(p, spawn=lambda j, d: spawned.append(j))), p
+
+BODY = {"city": "bengaluru", "mode": "rent", "property_type": "flat", "bhk": [1],
+        "localities": ["Koramangala"], "depth": "quick", "refresh": "full", "sites": ["magicbricks"]}
+
+def seed(p):
+    conn = db.connect(p)
+    for i, price in ((1, 30000), (2, 90000)):
+        db.upsert_listing(conn, Listing(portal="magicbricks", listing_id=str(i), url="u", mode="rent",
+                          city="bengaluru", property_type="flat", locality="Koramangala", bhk=1, price_inr=price,
+                          amenities=["Gym", "Lift"]), "t")
+    return conn
+
+def test_meta(tmp_path):
+    c, _ = client(tmp_path, [])
+    m = c.get("/api/meta").json()
+    assert "bengaluru" in m["cities"] and m["depths"]["quick"] == 3
+    assert "Koramangala" in m["cities"]["bengaluru"]["localities"]
+    assert m["sites"][0]["name"] == "magicbricks" and "pg_room" in m["sites"][0]["supports"]["rent"]
+
+def test_pid_alive():
+    assert pid_alive(os.getpid())
+    p = subprocess.Popen([sys.executable, "-c", "pass"]); p.wait()
+    assert not pid_alive(p.pid)
+
+def test_create_job_and_409_when_running(tmp_path):
+    spawned = []; c, p = client(tmp_path, spawned)
+    r = c.post("/api/jobs", json=BODY); assert r.status_code == 200 and spawned == [r.json()["job_id"]]
+    conn = db.connect(p); db.set_job_status(conn, r.json()["job_id"], "running", pid=os.getpid())
+    assert c.post("/api/jobs", json=BODY).status_code == 409
+
+def test_stale_running_job_with_dead_pid_does_not_block(tmp_path):
+    spawned = []; c, p = client(tmp_path, spawned)
+    j = c.post("/api/jobs", json=BODY).json()["job_id"]
+    dead = subprocess.Popen([sys.executable, "-c", "pass"]); dead.wait()
+    db.set_job_status(db.connect(p), j, "running", pid=dead.pid)
+    assert c.post("/api/jobs", json=BODY).status_code == 200
+    assert db.connect(p).execute("select status from jobs where id=?", (j,)).fetchone()[0] == "failed"
+
+def test_rejects_unknown_site_and_unsupported_type(tmp_path):
+    c, _ = client(tmp_path, [])
+    assert c.post("/api/jobs", json={**BODY, "sites": ["nope"]}).status_code == 422
+    assert c.post("/api/jobs", json={**BODY, "sites": []}).status_code == 422
+    assert c.post("/api/jobs", json={**BODY, "mode": "rent", "property_type": "plot"}).status_code == 422
+    assert c.post("/api/jobs", json={**BODY, "localities": ["Atlantis"]}).status_code == 422
+    assert c.post("/api/jobs", json={**BODY, "depth": "forever"}).status_code == 422
+
+def test_job_status(tmp_path):
+    c, p = client(tmp_path, [])
+    j = c.post("/api/jobs", json=BODY).json()["job_id"]
+    conn = db.connect(p)
+    db.save_progress(conn, j, "magicbricks", "k", 1, {"x": 1}, 30)
+    db.save_progress(conn, j, "magicbricks", "k", 2, None, 12)
+    db.set_health(conn, "magicbricks", "ok", count=42)
+    s = c.get(f"/api/jobs/{j}").json()
+    assert s["status"] == "queued" and s["sites"]["magicbricks"] == {"pages_done": 2, "listings": 42, "health": "ok"}
+    assert c.get("/api/jobs/999").status_code == 404
+
+def test_listings_budget_filter_detail_and_csv(tmp_path):
+    c, p = client(tmp_path, [])
+    seed(p)
+    rows = c.get("/api/listings", params={"city": "bengaluru", "mode": "rent", "budget_max": 50000}).json()
+    assert [r["listing_id"] for r in rows] == ["1"] and rows[0]["price_history_count"] == 1
+    rows = c.get("/api/listings", params=[("city", "bengaluru"), ("mode", "rent"), ("bhk", 1), ("bhk", 2),
+                                          ("localities", "koramangala"), ("sites", "magicbricks")]).json()
+    assert len(rows) == 2
+    d = c.get("/api/listings/magicbricks/1").json()
+    assert d["price_inr"] == 30000 and d["price_history"][0]["price_inr"] == 30000
+    assert c.get("/api/listings/magicbricks/nope").status_code == 404
+    csv = c.get("/api/listings.csv", params={"city": "bengaluru", "mode": "rent"})
+    assert csv.headers["content-disposition"].startswith("attachment") and "listing_id" in csv.text
+    assert "Gym; Lift" in csv.text
+
+def test_health(tmp_path):
+    c, p = client(tmp_path, [])
+    db.set_health(db.connect(p), "magicbricks", "blocked", error="HTTP 429")
+    assert c.get("/api/health").json()[0]["status"] == "blocked"
