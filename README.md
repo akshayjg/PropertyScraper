@@ -50,6 +50,19 @@ A narrow search is fast. "1 BHK flat for rent in Koramangala" is about 2 pages a
 
 Searches can be bookmarked: `http://127.0.0.1:8000/?mode=rent&type=flat&bhk=1&loc=Koramangala&depth=quick`.
 
+### Deal score
+Each listing is compared with the **median of everything stored** for the same area, Buy or Rent, and property type:
+- flats, builder floors and houses: ₹ per sq ft, same BHK, same area type (super or carpet);
+- plots: ₹ per sq ft of plot;
+- PG: rent per bed, same sharing type.
+
+It needs at least 5 similar listings. The badge shows how far below the median a listing is ("18% below area"), and **Best deal first** sorts by it. A price under a quarter, or over four times, the median gets **Check price** instead. Those are usually typos or bait listings. The score gets better as you scrape more of an area.
+
+### Duplicates
+The same flat is often posted by several brokers, or on several sites. Listings count as one flat when the mode, type and BHK match, the area is within 3% and the price within 5%, **and** either the project name matches or (with no project name) they're within 100 m of each other. **Hide duplicates** (on by default) shows the cheapest one. The detail panel lists the others with links.
+
+The rules lean towards **not** merging. One known limit: in a new project or a plot layout, two different units with the same size and price can't be told apart, so they're shown as one.
+
 ### Without the web page
 
 ```powershell

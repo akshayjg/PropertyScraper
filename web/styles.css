@@ -131,6 +131,10 @@ input[type="number"] { width: 130px; }
 .badge { padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .15); }
 .badge.drop { background: var(--good); color: #fff; }
 .badge.new { background: var(--accent); color: var(--accent-ink); }
+.badge.deal { background: var(--good); color: #fff; }
+.badge.check { background: var(--warn-soft); color: var(--warn); }
+.toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; margin-bottom: 9px; cursor: pointer; }
+.toggle input { accent-color: var(--accent); width: 16px; height: 16px; }
 .card-body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 4px; }
 .price { font: 650 22px/1.15 var(--display); letter-spacing: -.01em; }
 .price small { font: 500 13px var(--body); color: var(--muted); margin-left: 2px; }

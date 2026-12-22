@@ -96,6 +96,7 @@
         <label class="sort">
           <span>Sort</span>
           <select id="sort">
+            <option value="deal">Best deal first</option>
             <option value="recent">Newest seen</option>
             <option value="price-asc">Price: low to high</option>
             <option value="price-desc">Price: high to low</option>
@@ -103,6 +104,7 @@
             <option value="drop">Price drops first</option>
           </select>
         </label>
+        <label class="toggle"><input type="checkbox" id="hide-dupes" checked> Hide duplicates</label>
         <a id="csv" class="link" href="#" download>Export CSV</a>
       </div>
       <div id="cards" class="cards"></div>

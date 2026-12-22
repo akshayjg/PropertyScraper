@@ -155,14 +155,30 @@ function sorted(rows) {
   if (by === "price-desc") copy.sort((a, b) => (b.price_inr ?? -1) - (a.price_inr ?? -1));
   if (by === "psf-asc") copy.sort((a, b) => val(a.price_per_sqft) - val(b.price_per_sqft));
   if (by === "drop") copy.sort((a, b) => Number(priceDropped(b)) - Number(priceDropped(a)));
+  if (by === "deal") copy.sort((a, b) => (b.deal_pct ?? -Infinity) - (a.deal_pct ?? -Infinity));
   return copy;
 }
 
+function collapse(rows) {
+  // one card per duplicate group: the group's cheapest listing if it's in view, else the first in view
+  if (!$("#hide-dupes").checked) return rows;
+  const seen = new Map();
+  rows.forEach((r) => {
+    const g = r.group_id || key(r);
+    const cur = seen.get(g);
+    if (!cur || key(r) === g) seen.set(g, r);
+  });
+  const keep = new Set(seen.values());
+  return rows.filter((r) => keep.has(r));
+}
+
 function renderListings() {
-  const rows = sorted(state.listings);
+  const all = sorted(state.listings);
+  const rows = collapse(all);
   const f = form();
-  $("#count").textContent = rows.length
-    ? `${rows.length.toLocaleString("en-IN")} ${rows.length === 1 ? "listing" : "listings"}${rows.length >= 2000 ? " (showing the first 2,000)" : ""}`
+  const dupes = all.length - rows.length;
+  $("#count").textContent = all.length
+    ? `${rows.length.toLocaleString("en-IN")} ${rows.length === 1 ? "listing" : "listings"}${dupes ? ` (${dupes} duplicate${dupes === 1 ? "" : "s"} hidden)` : ""}${all.length >= 2000 ? " · first 2,000 shown" : ""}`
     : "No listings";
   if (!rows.length) {
     $("#cards").innerHTML = `<div class="empty"><h2>Nothing stored for this search yet</h2>
@@ -171,8 +187,11 @@ function renderListings() {
     const per = f.mode === "rent" ? "<small>/mo</small>" : "";
     $("#cards").innerHTML = rows.map((l) => {
       const img = goodImage(l.image_url);
-      const badges = [priceDropped(l) && '<span class="badge drop">Price dropped</span>',
+      const badges = [l.deal_pct >= 10 && `<span class="badge deal">${l.deal_pct}% below area</span>`,
+        l.deal_flag === "check_price" && '<span class="badge check">Check price</span>',
+        priceDropped(l) && '<span class="badge drop">Price dropped</span>',
         isNew(l) && '<span class="badge new">New</span>'].filter(Boolean).join("");
+      const more = $("#hide-dupes").checked && l.group_size > 1 ? ` · on ${l.group_size} listings` : "";
       const psf = l.price_per_sqft && l.property_type !== "pg_room"
         ? ` <small>· ₹${Math.round(l.price_per_sqft).toLocaleString("en-IN")}/sq ft</small>` : "";
       return `<button type="button" class="card${state.selected === key(l) ? " is-active" : ""}" data-key="${esc(key(l))}">
@@ -183,7 +202,7 @@ function renderListings() {
           <div class="price">${rupees(l.price_inr)}${l.price_inr != null ? per : ""}${psf}</div>
           <div class="facts">${esc(factsLine(l)) || "&nbsp;"}</div>
           <div class="where">${esc([l.project_name, l.locality].filter(Boolean).join(", "))}</div>
-          <div class="meta"><span>${esc(siteLabel(l.portal))}</span><span>${l.posted_date ? `Posted ${shortDate(l.posted_date)}` : `Seen ${shortDate(l.first_seen)}`}</span></div>
+          <div class="meta"><span>${esc(siteLabel(l.portal))}${more}</span><span>${l.posted_date ? `Posted ${shortDate(l.posted_date)}` : `Seen ${shortDate(l.first_seen)}`}</span></div>
         </div></button>`;
     }).join("");
     $$("#cards img").forEach((img) => img.addEventListener("error", () => {
@@ -266,6 +285,11 @@ async function openDetail(k) {
     <div class="price">${rupees(d.price_inr)}${d.price_inr != null ? per : ""}</div>
     ${img ? `<img src="${esc(img)}" alt="" referrerpolicy="no-referrer">` : ""}
     <dl>${rows.map(([k2, v]) => `<dt>${esc(k2)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
+    ${d.deal_median ? `<h3>Compared with the area</h3><p class="desc">${d.deal_flag === "check_price"
+      ? "This price is far from similar listings nearby. It may be a typo or a bait listing, so check it on the site."
+      : `${d.deal_pct >= 0 ? `${d.deal_pct}% below` : `${-d.deal_pct}% above`} the median of ${d.deal_n} similar listings in this area (₹${Math.round(d.deal_median).toLocaleString("en-IN")} ${d.property_type === "pg_room" ? "per bed" : "per sq ft"}).`}</p>` : ""}
+    ${d.duplicates?.length ? `<h3>Same flat elsewhere</h3><ul class="history">${d.duplicates.map((m) =>
+      `<li><a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">${esc(siteLabel(m.portal))}</a><span>${rupees(m.price_inr)}</span></li>`).join("")}</ul>` : ""}
     ${d.amenities?.length ? `<h3>Amenities</h3><p class="desc">${esc(d.amenities.join(", "))}</p>` : ""}
     ${d.description ? `<h3>Description</h3><p class="desc">${esc(d.description)}</p>` : ""}
     <h3>Price history</h3>
@@ -406,6 +430,7 @@ async function boot() {
     if (e.key === "Escape") { if (!$("#detail").hidden) closeDetail(); else $("#loc-picker").open = false; }
   });
   $("#sort").addEventListener("change", renderListings);
+  $("#hide-dupes").addEventListener("change", renderListings);
   $("#tab-results").addEventListener("click", () => showTab("results"));
   $("#tab-health").addEventListener("click", () => showTab("health"));
   loadListings();

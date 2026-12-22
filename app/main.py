@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import analysis
 import db
 from scraper.cities import CITIES
 from scraper.models import DEPTH_PAGES, PROPERTY_TYPES, SearchQuery
@@ -159,21 +160,37 @@ def create_app(db_path: str = "data/listings.db", spawn=None) -> FastAPI:
                     localities=tuple(localities or ()), budget_min=budget_min, budget_max=budget_max,
                     sites=tuple(sites or ()))
 
+    def _analysed(c, city, mode):
+        """Every stored row of this city+mode, with deal score and duplicate group filled in."""
+        population = db.query_listings(c, city=city, mode=mode, limit=100000)
+        localities = CITIES.get(city, {}).get("localities", [])
+        analysis.add_deal_scores(population, population, localities)
+        analysis.add_groups(population, localities)
+        return {f"{r['portal']}/{r['listing_id']}": r for r in population}
+
+    def _with_analysis(c, rows, city, mode):
+        known = _analysed(c, city, mode)
+        return [known.get(f"{r['portal']}/{r['listing_id']}", r) for r in rows]
+
     @app.get("/api/listings")
     def listings(city: str, mode: str, property_type: str | None = None, bhk: list[int] = Query(None),
                  localities: list[str] = Query(None), budget_min: int | None = None, budget_max: int | None = None,
                  sites: list[str] = Query(None)):
-        return db.query_listings(conn(), **_filters(city, mode, property_type, bhk, localities, budget_min,
-                                                    budget_max, sites))
+        c = conn()
+        rows = db.query_listings(c, **_filters(city, mode, property_type, bhk, localities, budget_min, budget_max, sites))
+        return _with_analysis(c, rows, city, mode)
 
     @app.get("/api/listings.csv")
     def listings_csv(city: str, mode: str, property_type: str | None = None, bhk: list[int] = Query(None),
                      localities: list[str] = Query(None), budget_min: int | None = None, budget_max: int | None = None,
                      sites: list[str] = Query(None)):
-        rows = db.query_listings(conn(), **_filters(city, mode, property_type, bhk, localities, budget_min,
-                                                    budget_max, sites), limit=100000)
+        c = conn()
+        rows = _with_analysis(c, db.query_listings(c, **_filters(city, mode, property_type, bhk, localities, budget_min,
+                                                                  budget_max, sites), limit=100000), city, mode)
         buf = io.StringIO()
-        w = csv.DictWriter(buf, fieldnames=db.LISTING_COLS + ["first_seen", "last_seen", "price_history_count"])
+        w = csv.DictWriter(buf, extrasaction="ignore", fieldnames=db.LISTING_COLS + [
+            "first_seen", "last_seen", "price_history_count", "deal_pct", "deal_median", "deal_n", "deal_flag",
+            "group_id", "group_size"])
         w.writeheader()
         for r in rows:
             w.writerow({**r, "amenities": "; ".join(r["amenities"])})
@@ -186,7 +203,12 @@ def create_app(db_path: str = "data/listings.db", spawn=None) -> FastAPI:
         r = c.execute("SELECT * FROM listings WHERE portal=? AND listing_id=?", (portal, listing_id)).fetchone()
         if r is None:
             raise HTTPException(404, "no such listing")
-        return {**db._row(r), "price_history": db.price_history_for(c, portal, listing_id)}
+        known = _analysed(c, r["city"], r["mode"])
+        row = known.get(f"{portal}/{listing_id}", db._row(r))
+        group = [m for m in known.values() if m.get("group_id") == row.get("group_id")]
+        duplicates = [{k: m.get(k) for k in ("portal", "listing_id", "url", "price_inr")} for m in group
+                      if (m["portal"], m["listing_id"]) != (portal, listing_id)]
+        return {**row, "duplicates": duplicates, "price_history": db.price_history_for(c, portal, listing_id)}
 
     @app.get("/api/health")
     def health():
