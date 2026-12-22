@@ -131,3 +131,49 @@ def parse(rec, query: SearchQuery) -> Listing:
     l.maintenance_inr = _int(rec.get("maintenanceAmount") or rec.get("maintenanceCost"))
     l.price_per_sqft = round(l.price_inr / l.super_area_sqft, 1) if l.price_inr and l.super_area_sqft else None
     return l
+
+
+def _slugs(query: SearchQuery, locality: str):
+    city = CITIES[query.city]["nobroker"]["city_slug"]
+    words = locality.lower().split()
+    return "_".join(words + [city]), "-".join(words + [city])
+
+
+def page_urls(query: SearchQuery, locality: str) -> list[str]:
+    slug, hslug = _slugs(query, locality)
+    tpl = URLS[(query.mode, query.property_type)]
+    if query.property_type == "pg_room":
+        return [tpl.format(slug=slug)]
+    if "{n}" in tpl:  # house pages need a BHK
+        return [tpl.format(n=min(n, 4), hslug=hslug) for n in (sorted(query.bhk) or HOUSE_DEFAULT_BHK)]
+    bhks = sorted(query.bhk) or [None]
+    return [tpl.format(bhk="" if n is None else ("4+bhk-" if n >= 5 else f"{n}bhk-"), slug=slug) for n in bhks]
+
+
+def search_key(query: SearchQuery, locality) -> str:
+    return query.key() + "|" + (locality or "")
+
+
+def iter_pages(query: SearchQuery, fetcher, start, locality=None):
+    # NoBroker has no city-wide page, so "all areas" walks the city's fixed locality list
+    localities = [locality] if locality else CITIES[query.city]["localities"]
+    urls = [(loc, path) for loc in localities for path in page_urls(query, loc)]
+    limit = DEPTH_PAGES[query.depth]
+    first = start[0] if start else 1
+    for n, (loc, path) in enumerate(urls, 1):
+        if n < first:
+            continue
+        resp = fetcher.get(BASE_URL + path)
+        last = n == len(urls) or (limit is not None and n >= limit)
+        final = str(getattr(resp, "url", "") or "")
+        if final and not final.rstrip("/").endswith(path.rstrip("/")):
+            # NoBroker redirects areas it doesn't know to some other page: treat as "nothing here"
+            recs, total = [], 0
+        else:
+            recs, total = extract(resp.text)
+            if recs and total is None:
+                total = len(recs)
+        records = [dict(r, **{SEARCHED: loc}) for r in recs]
+        yield n, Page(records=records, total=total, cursor=None if last else {"page": n}, raw=resp.text)
+        if last:
+            return

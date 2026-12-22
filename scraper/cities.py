@@ -14,5 +14,6 @@ CITIES = {
             "RT Nagar", "Sahakar Nagar", "Devanahalli",
         ],
         "magicbricks": {"city": "3327", "pg_slug": "bangalore"},
+        "nobroker": {"city_slug": "bangalore"},
     },
 }
