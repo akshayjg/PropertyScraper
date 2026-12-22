@@ -85,3 +85,28 @@ def test_query_listings_returns_previous_price(tmp_path):
     db.upsert_listing(c, L(listing_id="2", price_inr=10000), "2026-12-05")
     rows = {r["listing_id"]: r for r in db.query_listings(c, city="bengaluru", mode="rent")}
     assert rows["1"]["prev_price"] == 40000 and rows["2"]["prev_price"] is None
+
+def test_shortlist_star_note_status_and_filter(tmp_path):
+    c = db.connect(str(tmp_path / "t.db"))
+    db.upsert_listing(c, L(listing_id="1"), "t"); db.upsert_listing(c, L(listing_id="2"), "t")
+    db.set_shortlist(c, "magicbricks", "1", starred=True, status="visited", note="nice light")
+    rows = {r["listing_id"]: r for r in db.query_listings(c, city="bengaluru", mode="rent")}
+    assert rows["1"]["starred"] == 1 and rows["1"]["status"] == "visited" and rows["1"]["note"] == "nice light"
+    assert rows["2"]["starred"] in (None, 0)
+    assert [r["listing_id"] for r in db.query_listings(c, city="bengaluru", mode="rent", starred_only=True)] == ["1"]
+    db.set_shortlist(c, "magicbricks", "1", starred=False)
+    assert db.query_listings(c, city="bengaluru", mode="rent", starred_only=True) == []
+    assert db.query_listings(c, city="bengaluru", mode="rent")[0]["note"] in ("nice light", None)
+
+def test_saved_searches_and_settings(tmp_path):
+    c = db.connect(str(tmp_path / "t.db"))
+    sid = db.save_search(c, "1BHK Kora", {"city": "bengaluru", "mode": "rent", "property_type": "flat", "bhk": [1]},
+                         ["magicbricks"], "daily")
+    s = db.saved_searches(c)[0]
+    assert s["id"] == sid and s["schedule"] == "daily" and s["filters"]["bhk"] == [1] and s["sites"] == ["magicbricks"]
+    db.update_saved_search(c, sid, schedule="weekly", last_run="2026-12-22T00:00:00+00:00", last_job_id=7)
+    assert db.saved_searches(c)[0]["schedule"] == "weekly" and db.saved_searches(c)[0]["last_job_id"] == 7
+    db.delete_saved_search(c, sid)
+    assert db.saved_searches(c) == []
+    db.set_setting(c, "telegram_chat_id", "123")
+    assert db.get_settings(c) == {"telegram_chat_id": "123"}

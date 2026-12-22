@@ -21,6 +21,12 @@ CREATE TABLE IF NOT EXISTS job_progress (
   job_id, site, search_key, page, cursor_json, count, done,
   PRIMARY KEY (job_id, site, search_key, page));
 CREATE TABLE IF NOT EXISTS job_seen (job_id, site, listing_id, PRIMARY KEY (job_id, site, listing_id));
+CREATE TABLE IF NOT EXISTS shortlist (portal, listing_id, starred INTEGER, status, note, updated,
+  PRIMARY KEY (portal, listing_id));
+CREATE TABLE IF NOT EXISTS saved_searches (id INTEGER PRIMARY KEY, name, filters_json, sites_json, schedule,
+  last_run, last_job_id, notified_job_id, created);
+CREATE TABLE IF NOT EXISTS settings (key PRIMARY KEY, value);
+CREATE TABLE IF NOT EXISTS commute (portal, listing_id, office, minutes, PRIMARY KEY (portal, listing_id, office));
 CREATE TABLE IF NOT EXISTS site_health (site PRIMARY KEY, last_run, last_count, status, last_error);
 """
 
@@ -122,25 +128,29 @@ def _row(r) -> dict:
 
 
 def query_listings(conn, *, city, mode, property_type=None, bhk=(), localities=(), budget_max=None,
-                   budget_min=None, sites=(), limit=2000) -> list[dict]:
-    where, args = ["city=?", "mode=?"], [city, mode]
+                   budget_min=None, sites=(), starred_only=False, limit=2000) -> list[dict]:
+    where, args = ["l.city=?", "l.mode=?"], [city, mode]
+    if starred_only:
+        where.append("s.starred=1")
     if property_type:
-        where.append("property_type=?"); args.append(property_type)
+        where.append("l.property_type=?"); args.append(property_type)
     if bhk:
-        where.append(f"bhk IN ({','.join('?' * len(bhk))})"); args += list(bhk)
+        where.append(f"l.bhk IN ({','.join('?' * len(bhk))})"); args += list(bhk)
     if localities:
-        where.append("(" + " OR ".join("lower(locality) LIKE ?" for _ in localities) + ")")
+        where.append("(" + " OR ".join("lower(l.locality) LIKE ?" for _ in localities) + ")")
         args += [f"%{x.lower()}%" for x in localities]
     if budget_max is not None:
-        where.append("price_inr <= ?"); args.append(budget_max)
+        where.append("l.price_inr <= ?"); args.append(budget_max)
     if budget_min is not None:
-        where.append("price_inr >= ?"); args.append(budget_min)
+        where.append("l.price_inr >= ?"); args.append(budget_min)
     if sites:
-        where.append(f"portal IN ({','.join('?' * len(sites))})"); args += list(sites)
+        where.append(f"l.portal IN ({','.join('?' * len(sites))})"); args += list(sites)
     sql = (f"SELECT l.*, (SELECT count(*) FROM price_history p WHERE p.portal=l.portal AND p.listing_id=l.listing_id)"
            f" AS price_history_count, (SELECT p.price_inr FROM price_history p WHERE p.portal=l.portal AND"
            f" p.listing_id=l.listing_id ORDER BY p.seen_at DESC, p.rowid DESC LIMIT 1 OFFSET 1) AS prev_price"
-           f" FROM listings l WHERE {' AND '.join(where)} ORDER BY last_seen DESC LIMIT ?")
+           f", s.starred, s.status, s.note FROM listings l LEFT JOIN shortlist s"
+           f" ON s.portal=l.portal AND s.listing_id=l.listing_id"
+           f" WHERE {' AND '.join(where)} ORDER BY l.last_seen DESC LIMIT ?")
     return [_row(r) for r in conn.execute(sql, args + [limit])]
 
 
@@ -148,3 +158,51 @@ def price_history_for(conn, portal, listing_id) -> list[dict]:
     return [dict(r) for r in conn.execute(
         "SELECT price_inr, seen_at FROM price_history WHERE portal=? AND listing_id=? ORDER BY seen_at, rowid",
         (portal, listing_id))]
+
+
+# ---- shortlist, saved searches, settings ---------------------------------------------------------
+def set_shortlist(conn, portal, listing_id, *, starred=None, status=None, note=None) -> None:
+    old = conn.execute("SELECT * FROM shortlist WHERE portal=? AND listing_id=?", (portal, listing_id)).fetchone()
+    old = dict(old) if old else {"starred": 0, "status": None, "note": None}
+    conn.execute("INSERT OR REPLACE INTO shortlist VALUES (?,?,?,?,?,?)", (
+        portal, listing_id, int(starred) if starred is not None else old["starred"],
+        status if status is not None else old["status"], note if note is not None else old["note"], _now()))
+    conn.commit()
+
+
+def save_search(conn, name, filters: dict, sites: list, schedule: str) -> int:
+    cur = conn.execute("INSERT INTO saved_searches (name, filters_json, sites_json, schedule, created) VALUES (?,?,?,?,?)",
+                       (name, json.dumps(filters), json.dumps(sites), schedule, _now()))
+    conn.commit()
+    return cur.lastrowid
+
+
+def saved_searches(conn) -> list[dict]:
+    out = []
+    for r in conn.execute("SELECT * FROM saved_searches ORDER BY id"):
+        d = dict(r)
+        d["filters"], d["sites"] = json.loads(d.pop("filters_json")), json.loads(d.pop("sites_json"))
+        out.append(d)
+    return out
+
+
+def update_saved_search(conn, search_id, **fields) -> None:
+    allowed = {"name", "schedule", "last_run", "last_job_id", "notified_job_id"}
+    sets = {k: v for k, v in fields.items() if k in allowed}
+    if sets:
+        conn.execute(f"UPDATE saved_searches SET {', '.join(f'{k}=?' for k in sets)} WHERE id=?", [*sets.values(), search_id])
+        conn.commit()
+
+
+def delete_saved_search(conn, search_id) -> None:
+    conn.execute("DELETE FROM saved_searches WHERE id=?", (search_id,))
+    conn.commit()
+
+
+def set_setting(conn, key, value) -> None:
+    conn.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, value))
+    conn.commit()
+
+
+def get_settings(conn) -> dict:
+    return {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings")}
