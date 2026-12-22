@@ -37,5 +37,15 @@ All mappings are in the block at the top of `scraper/sites/magicbricks.py`. Thin
 - `pmtLat` and `pmtLong` are often `0.0`. In that case we fall back to `ltcoordGeo`, the locality's point.
 - **Personal fields in the same JSON that are never read:** `oname`, `contName`, `companyname`, `caCompNameD`, `crisil*`, `oid`, `actualOwner`, `ad_text`, `taImg`, `*uuid`.
 
+## PG (HTML)
+- City-wide: `/pg-in-bangalore-pppfr`. One area: `/pg-in-koramangala-bangalore-pppfr` (area name lower-cased, spaces become `-`). Page N: append `/page-N`.
+- City-wide has about 60 cards per page across 180 pages. Koramangala had 32 per page across 6 pages (2026-12-22).
+- The site mixes nearby areas into an area search (for example HSR Layout in Koramangala results). The results screen filters by area, so this is harmless.
+- Each card (`div.m-srp-card`) has a hidden facts tag, `span[id^=domcache_pgid_]`. We read only `data-pgid`, `data-pgname`, `data-pgfor` (gender), `data-avail` (a JSON list of "Room type,price"), `data-pglocality`, `data-minprice`, `data-pgurl` and `data-usertype`.
+- **The same tag has `data-advname`, `data-ownerid` and `data-maskednumber`, which are never read.** The scrubber also blanks them in saved pages.
+- PG listings have no coordinates, so they don't appear on the map.
+- "Food Available" or "Food Not Available" comes from `.m-srp-card__key-f-item`.
+- The wording of an empty PG search page hasn't been seen yet. `PG_NO_RESULTS` is a guess, so a truly empty PG search may show a "zero results" warning until it's confirmed.
+
 ## What broke
-- (nothing yet)
+- 2026-12-22: the scrubber's link pattern swallowed closing quotes in HTML attributes, which broke saved card HTML. Fixed by stopping the URL match at quotes and brackets.

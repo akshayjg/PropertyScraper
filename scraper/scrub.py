@@ -1,10 +1,14 @@
 """Remove personal data (names, phones, emails, links) before anything touches disk."""
 import re
 
-_URL = re.compile(r"https?://\S+", re.I)
+_URL = re.compile(r"""https?://[^\s"'<>]+""", re.I)
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 # Indian mobiles (+91 / 0 prefix, optional separators) and landlines like 080 2345 6789
 _PHONE = re.compile(r"(?:\+?91[\s-]?|\b0)?(?:[6-9]\d{4}[\s-]?\d{5}\b|\d{2,4}[\s-]\d{3,4}[\s-]\d{4}\b)")
+
+# HTML attributes that carry people (advertiser name, owner id, masked numbers); data-pgname is the property
+_ATTR = re.compile(r"""(\s([\w-]*(?:name|owner|adv|mobile|phone|email|contact|masked|claim|uuid)[\w-]*)=)(["'])(.*?)\3""", re.I)
+_ATTR_KEEP = {"data-pgname", "itemprop", "data-pglocality"}
 
 _DROP = ("name", "phone", "mobile", "email", "contact", "profile", "oid", "owner", "agent",
          "company", "crisil", "ad_text", "uuid", "taimg")
@@ -15,6 +19,7 @@ KEEP_KEYS = {"prjname", "propertytitle", "devname", "psmname", "locseoname", "lm
 def scrub_text(s):
     if s is None:
         return None
+    s = _ATTR.sub(lambda m: m.group(0) if m.group(2).lower() in _ATTR_KEEP else f"{m.group(1)}{m.group(3)}{m.group(3)}", s)
     s = _URL.sub("[removed]", s)
     s = _EMAIL.sub("[removed]", s)
     return _PHONE.sub("[removed]", s)

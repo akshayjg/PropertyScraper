@@ -18,3 +18,13 @@ def test_scrub_json_drops_personal_keys_keeps_listing_keys():
     out = scrub_json(o)
     assert set(out) == {"prjname", "lmtDName", "price", "nested"}
     assert out["nested"] == [{"seoDesc": "call [removed]"}]
+
+def test_scrub_text_blanks_personal_html_attributes_but_keeps_property_name():
+    h = '<span data-advname="Ravi Kumar" data-ownerid="42657625" data-usertype="Owner" data-pgname="Zolo Fabro PG" data-maskednumber="98xxx">'
+    out = scrub_text(h)
+    assert "Ravi Kumar" not in out and "42657625" not in out and "98xxx" not in out
+    assert 'data-pgname="Zolo Fabro PG"' in out and 'data-usertype="Owner"' in out
+
+def test_scrub_text_keeps_html_attribute_quotes_intact():
+    assert scrub_text('<img src="https://x.com/y.jpg" alt="a">') == '<img src="[removed]" alt="a">'
+    assert scrub_text("<a onclick=\"go('https://x.com/p','')\">") == "<a onclick=\"go('[removed]','')\">"
