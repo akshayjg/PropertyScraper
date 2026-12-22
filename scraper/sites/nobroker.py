@@ -157,17 +157,41 @@ def search_key(query: SearchQuery, locality) -> str:
     return query.key() + "|" + (locality or "")
 
 
+SUB_AREA_MAX = 20  # per area page, on "Everything" only
+
+
+def _sub_area_paths(html, query: SearchQuery, loc, path):
+    """Sub-area pages NoBroker links from an area page (e.g. Block 5 Koramangala): each shows its own ~25 listings."""
+    if query.depth != "everything" or query.property_type not in ("flat", "builder_floor"):
+        return []
+    city = CITIES[query.city]["nobroker"]["city_slug"]
+    area = _slugs(query, loc)[0][: -len("_" + city)]
+    kind = "rent" if query.mode == "rent" else "sale"
+    prefix = (re.match(r"/(\d\+?bhk-)", path) or [None, ""])[1]
+    subs = []
+    for s in re.findall(rf'href="/(?:\d\+?bhk-)?flats-for-{kind}-in-([a-z0-9_]+)_{city}"', html):
+        if area in s and s != area and s not in subs:
+            subs.append(s)
+    return [f"/{prefix}flats-for-{kind}-in-{s}_{city}" for s in subs[:SUB_AREA_MAX]]
+
+
 def iter_pages(query: SearchQuery, fetcher, start, locality=None):
     # NoBroker has no city-wide page, so "all areas" walks the city's fixed locality list
     localities = [locality] if locality else CITIES[query.city]["localities"]
-    urls = [(loc, path) for loc in localities for path in page_urls(query, loc)]
+    base = [(loc, path) for loc in localities for path in page_urls(query, loc)]
+    base_paths = {p for _, p in base}
+    # sub-area pages found so far travel in the cursor, so a resumed run knows them without refetching
+    extra = [tuple(x) for x in ((start[1] or {}).get("extra", []) if start else [])]
+    urls = base + [x for x in extra if x not in base]
     limit = DEPTH_PAGES[query.depth]
     first = start[0] if start else 1
-    for n, (loc, path) in enumerate(urls, 1):
+    n = 0
+    while n < len(urls):
+        loc, path = urls[n]
+        n += 1
         if n < first:
             continue
         resp = fetcher.get(BASE_URL + path)
-        last = n == len(urls) or (limit is not None and n >= limit)
         final = str(getattr(resp, "url", "") or "")
         if final and not final.rstrip("/").endswith(path.rstrip("/")):
             # NoBroker redirects areas it doesn't know to some other page: treat as "nothing here"
@@ -176,7 +200,14 @@ def iter_pages(query: SearchQuery, fetcher, start, locality=None):
             recs, total = extract(resp.text)
             if recs and total is None:
                 total = len(recs)
+            if path in base_paths:
+                for sub in _sub_area_paths(resp.text, query, loc, path):
+                    if (loc, sub) not in urls:
+                        urls.append((loc, sub))
+                        extra.append((loc, sub))
+        last = n == len(urls) or (limit is not None and n >= limit)
         records = [dict(r, **{SEARCHED: loc}) for r in recs]
-        yield n, Page(records=records, total=total, cursor=None if last else {"page": n}, raw=resp.text)
+        cursor = None if last else {"page": n, "extra": [list(x) for x in extra]}
+        yield n, Page(records=records, total=total, cursor=cursor, raw=resp.text)
         if last:
             return

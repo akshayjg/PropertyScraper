@@ -84,7 +84,7 @@ def test_iter_pages_one_page_per_url_tags_locality_and_depth():
     pages = list(nb.iter_pages(q, f, None, "Koramangala"))
     assert [n for n, _ in pages] == [1, 2, 3] and len(f.urls) == 3
     assert pages[0][1].records[0]["_searched_locality"] == "Koramangala" and pages[0][1].total == 285
-    assert pages[-1][1].cursor is None and pages[0][1].cursor == {"page": 1}
+    assert pages[-1][1].cursor is None and pages[0][1].cursor == {"page": 1, "extra": []}
 
 def test_no_locality_walks_city_list_capped_by_depth():
     f = FakeFetcher(html("rent_flight"))
@@ -115,3 +115,30 @@ def test_inaccurate_location_marked_approximate():
     rec = dict(nb.extract(html("rent_flight"))[0][0], accurateLocation=False)
     assert nb.parse(rec, RENT).geo_approx is True
     assert nb.parse(dict(rec, accurateLocation=True), RENT).geo_approx is False
+
+SUBS = ('<a href="/flats-for-rent-in-block_5_koramangala_bangalore">B5</a>'
+        '<a href="/flats-for-rent-in-jakkasandra_extension_koramangala_bangalore">J</a>'
+        '<a href="/flats-for-rent-in-koramangala_bangalore">self</a><a href="/flats-for-rent-in-hsr_layout_bangalore">other</a>'
+        '<a href="/flats-for-rent-in-adithi-adithya-koramangala-bangalore-prjtl">project</a>')
+
+def test_everything_adds_sub_area_pages_found_on_the_area_page():
+    f = FakeFetcher(html("rent_flight").replace("<body>", "<body>" + SUBS))
+    q = SearchQuery("bengaluru", "rent", "flat", bhk=(2,), depth="everything")
+    pages = list(nb.iter_pages(q, f, None, "Koramangala"))
+    assert f.urls == ["https://www.nobroker.in/2bhk-flats-for-rent-in-koramangala_bangalore",
+                      "https://www.nobroker.in/2bhk-flats-for-rent-in-block_5_koramangala_bangalore",
+                      "https://www.nobroker.in/2bhk-flats-for-rent-in-jakkasandra_extension_koramangala_bangalore"]
+    assert pages[-1][1].cursor is None and len(pages) == 3
+
+def test_sub_areas_survive_resume():
+    f = FakeFetcher(html("rent_flight").replace("<body>", "<body>" + SUBS))
+    q = SearchQuery("bengaluru", "rent", "flat", depth="everything")
+    first = next(nb.iter_pages(q, f, None, "Koramangala"))
+    f2 = FakeFetcher(html("rent_flight"))
+    rest = list(nb.iter_pages(q, f2, (2, first[1].cursor), "Koramangala"))
+    assert [n for n, _ in rest] == [2, 3] and f2.urls[0].endswith("/flats-for-rent-in-block_5_koramangala_bangalore")
+
+def test_standard_depth_does_not_add_sub_areas():
+    f = FakeFetcher(html("rent_flight").replace("<body>", "<body>" + SUBS))
+    list(nb.iter_pages(SearchQuery("bengaluru", "rent", "flat"), f, None, "Koramangala"))
+    assert len(f.urls) == 1
