@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS shortlist (portal, listing_id, starred INTEGER, statu
 CREATE TABLE IF NOT EXISTS saved_searches (id INTEGER PRIMARY KEY, name, filters_json, sites_json, schedule,
   last_run, last_job_id, notified_job_id, created);
 CREATE TABLE IF NOT EXISTS settings (key PRIMARY KEY, value);
+CREATE TABLE IF NOT EXISTS rera_cache (name PRIMARY KEY, result_json, fetched);
 CREATE TABLE IF NOT EXISTS commute (portal, listing_id, office, minutes, PRIMARY KEY (portal, listing_id, office));
 CREATE TABLE IF NOT EXISTS site_health (site PRIMARY KEY, last_run, last_count, status, last_error);
 """

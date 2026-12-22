@@ -9,13 +9,17 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import alerts
 import analysis
 import db
+import geo
 from scraper.cities import CITIES
 from scraper.models import DEPTH_PAGES, PROPERTY_TYPES, SearchQuery
 from scraper.sites import SITES
@@ -93,11 +97,40 @@ def _validate(j: JobIn) -> None:
         bad(f"none of the chosen sites list {j.property_type} for {j.mode}")
 
 
-def create_app(db_path: str = "data/listings.db", spawn=None) -> FastAPI:
+SECRET_SETTINGS = {"telegram_token", "smtp_password"}
+SETTING_KEYS = {"telegram_token", "telegram_chat_id", "smtp_host", "smtp_port", "smtp_user", "smtp_password", "email_to"}
+SCHEDULES = ("off", "daily", "weekly")
+SCHEDULER_EVERY_S = 60
+
+
+class SavedSearchIn(BaseModel):
+    name: str
+    filters: dict
+    sites: list[str]
+    schedule: str = "daily"
+
+
+def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, geo_get=None, rera_lookup=None) -> FastAPI:
     spawn = spawn or _spawn
-    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    data_dir = Path(db_path).parent
+    data_dir.mkdir(parents=True, exist_ok=True)
     db.connect(db_path).close()
-    app = FastAPI(title="India Property Scraper")
+    geo_get = geo_get or geo.get_json
+    if rera_lookup is None:
+        def rera_lookup(name):
+            from scraper import rera
+            from scraper.fetch import Fetcher
+            return rera.lookup_project(name, Fetcher(rera.NAME, rera.BASE_URL, data_dir=str(data_dir)))
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        stop = threading.Event()
+        if scheduler:  # saved searches run on their schedule while the app is open
+            threading.Thread(target=_scheduler_loop, args=(stop,), daemon=True, name="scheduler").start()
+        yield
+        stop.set()
+
+    app = FastAPI(title="India Property Scraper", lifespan=lifespan)
     job_lock = threading.Lock()  # check-then-create must be atomic, or two clicks start two runners
     app.mount("/static", StaticFiles(directory=WEB, check_dir=False), name="static")
 
@@ -169,20 +202,25 @@ def create_app(db_path: str = "data/listings.db", spawn=None) -> FastAPI:
         analysis.add_listing_age(population)
         if mode == "buy":
             analysis.add_rental_yield(population, db.query_listings(c, city=city, mode="rent", limit=100000), localities)
+        stations_file = data_dir / f"metro_{city}.json"
+        stations = json.loads(stations_file.read_text(encoding="utf-8")) if stations_file.exists() else []
         for r in population:
             r["paperwork"] = analysis.paperwork_flags(r)
+            r["metro_name"], r["metro_km"] = geo.nearest_station(r.get("lat"), r.get("lng"), stations)
         return {f"{r['portal']}/{r['listing_id']}": r for r in population}
 
     def _with_analysis(c, rows, city, mode):
         known = _analysed(c, city, mode)
-        return [known.get(f"{r['portal']}/{r['listing_id']}", r) for r in rows]
+        return [{**known.get(f"{r['portal']}/{r['listing_id']}", r), **{k: r[k] for k in ("starred", "status", "note")}}
+                for r in rows]
 
     @app.get("/api/listings")
     def listings(city: str, mode: str, property_type: str | None = None, bhk: list[int] = Query(None),
                  localities: list[str] = Query(None), budget_min: int | None = None, budget_max: int | None = None,
-                 sites: list[str] = Query(None)):
+                 sites: list[str] = Query(None), starred_only: bool = False):
         c = conn()
-        rows = db.query_listings(c, **_filters(city, mode, property_type, bhk, localities, budget_min, budget_max, sites))
+        rows = db.query_listings(c, **_filters(city, mode, property_type, bhk, localities, budget_min, budget_max, sites),
+                                 starred_only=starred_only)
         return _with_analysis(c, rows, city, mode)
 
     @app.get("/api/listings.csv")
@@ -219,7 +257,157 @@ def create_app(db_path: str = "data/listings.db", spawn=None) -> FastAPI:
     def health():
         return [dict(r) for r in conn().execute("SELECT * FROM site_health ORDER BY site")]
 
+    # ---- shortlist --------------------------------------------------------------------------------
+    @app.put("/api/shortlist/{portal}/{listing_id}")
+    def shortlist(portal: str, listing_id: str, body: dict):
+        if body.get("status") not in (None, "", "to visit", "visited", "contacted", "rejected"):
+            raise HTTPException(422, "unknown status")
+        db.set_shortlist(conn(), portal, listing_id, starred=body.get("starred"), status=body.get("status"),
+                         note=body.get("note"))
+        return {"ok": True}
+
+    # ---- saved searches and the scheduler -----------------------------------------------------------
+    def _check_saved(body: SavedSearchIn):
+        if body.schedule not in SCHEDULES:
+            raise HTTPException(422, f"schedule must be one of {', '.join(SCHEDULES)}")
+        f = body.filters
+        _validate(JobIn(city=f.get("city", ""), mode=f.get("mode", ""), property_type=f.get("property_type", ""),
+                        bhk=f.get("bhk") or [], localities=f.get("localities") or [], depth=f.get("depth", "standard"),
+                        refresh=f.get("refresh", "quick"), sites=body.sites))
+
+    @app.get("/api/saved-searches")
+    def list_saved():
+        return db.saved_searches(conn())
+
+    @app.post("/api/saved-searches")
+    def create_saved(body: SavedSearchIn):
+        _check_saved(body)
+        return {"id": db.save_search(conn(), body.name.strip() or "My search", body.filters, body.sites, body.schedule)}
+
+    @app.patch("/api/saved-searches/{search_id}")
+    def patch_saved(search_id: int, body: dict):
+        if "schedule" in body and body["schedule"] not in SCHEDULES:
+            raise HTTPException(422, "bad schedule")
+        c = conn()
+        db.update_saved_search(c, search_id, **{k: v for k, v in body.items() if k in ("name", "schedule")})
+        found = [s for s in db.saved_searches(c) if s["id"] == search_id]
+        if not found:
+            raise HTTPException(404, "no such saved search")
+        return found[0]
+
+    @app.delete("/api/saved-searches/{search_id}")
+    def delete_saved(search_id: int):
+        db.delete_saved_search(conn(), search_id)
+        return {"ok": True}
+
+    @app.post("/api/saved-searches/{search_id}/run")
+    def run_saved(search_id: int):
+        found = [s for s in db.saved_searches(conn()) if s["id"] == search_id]
+        if not found:
+            raise HTTPException(404, "no such saved search")
+        s, f = found[0], found[0]["filters"]
+        job = create_job(JobIn(city=f["city"], mode=f["mode"], property_type=f["property_type"], bhk=f.get("bhk") or [],
+                               localities=f.get("localities") or [], depth=f.get("depth", "standard"),
+                               refresh=f.get("refresh", "quick"), sites=s["sites"]))
+        db.update_saved_search(conn(), search_id, last_run=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                               last_job_id=job["job_id"])
+        return job
+
+    def _scheduler_loop(stop):
+        c = conn()
+        while not stop.wait(SCHEDULER_EVERY_S):
+            try:
+                with job_lock:
+                    alerts.tick(c, spawn=lambda j: spawn(j, db_path),
+                                now=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                analyse=lambda city, mode: list(_analysed(c, city, mode).values()),
+                                notify=lambda text: alerts.send(db.get_settings(c), text), alive=pid_alive)
+            except Exception:  # a failed alert must not stop future runs
+                import logging
+                logging.getLogger("scheduler").exception("scheduler tick failed")
+
+    # ---- settings: alert channels and office location -------------------------------------------------
+    @app.get("/api/settings")
+    def get_settings():
+        s = db.get_settings(conn())
+        return {k: ("set" if k in SECRET_SETTINGS and v else v) for k, v in s.items()}
+
+    @app.put("/api/settings")
+    def put_settings(body: dict):
+        c = conn()
+        for k, v in body.items():
+            if k in SETTING_KEYS and not (k in SECRET_SETTINGS and v == "set"):  # "set" = unchanged secret
+                db.set_setting(c, k, str(v).strip())
+        return get_settings()
+
+    @app.post("/api/settings/test-alert")
+    def test_alert():
+        used = alerts.send(db.get_settings(conn()), "Test alert from Property Scraper. Alerts are working.")
+        if not used:
+            raise HTTPException(422, "no alert channel is set up yet")
+        return {"sent": used}
+
+    @app.put("/api/settings/office")
+    def set_office(body: dict):
+        hit = geo.geocode(str(body.get("query", "")).strip(), geo_get) if str(body.get("query", "")).strip() else None
+        if hit is None:
+            raise HTTPException(422, "couldn't find that place; try adding the area and city")
+        c = conn()
+        for k, v in zip(("office_lat", "office_lng", "office_label"), hit):
+            db.set_setting(c, k, str(v))
+        return {"office_lat": hit[0], "office_lng": hit[1], "office_label": hit[2]}
+
+    @app.post("/api/commute")
+    def commute(body: dict):
+        c, s = conn(), db.get_settings(conn())
+        if not s.get("office_lat"):
+            raise HTTPException(422, "set your office location first")
+        office = (float(s["office_lat"]), float(s["office_lng"]))
+        okey = f"{office[0]:.5f},{office[1]:.5f}"
+        out, todo = {}, []
+        for k in list(body.get("keys") or [])[:300]:
+            portal, _, lid = k.partition("/")
+            hit = c.execute("SELECT minutes FROM commute WHERE portal=? AND listing_id=? AND office=?", (portal, lid, okey)).fetchone()
+            if hit:
+                out[k] = hit["minutes"]
+                continue
+            row = c.execute("SELECT lat, lng FROM listings WHERE portal=? AND listing_id=?", (portal, lid)).fetchone()
+            if row and row["lat"] is not None:
+                todo.append((k, portal, lid, (row["lat"], row["lng"])))
+            else:
+                out[k] = None
+        for i in range(0, len(todo), 90):  # OSRM's public server takes ~100 points per request
+            batch = todo[i:i + 90]
+            for (k, portal, lid, _), mins in zip(batch, geo.drive_minutes(office, [b[3] for b in batch], geo_get)):
+                out[k] = mins
+                if mins is not None:
+                    c.execute("INSERT OR REPLACE INTO commute VALUES (?,?,?,?)", (portal, lid, okey, mins))
+        c.commit()
+        return out
+
+    @app.get("/api/metro")
+    def metro(city: str):
+        if city not in CITIES:
+            raise HTTPException(422, "unknown city")
+        return {"stations": len(geo.metro_stations(city, CITIES[city]["center"], str(data_dir), geo_get))}
+
+    # ---- RERA ------------------------------------------------------------------------------------------
+    @app.get("/api/rera")
+    def rera_check(project: str):
+        name = " ".join(project.split())
+        if not name:
+            raise HTTPException(422, "project name needed")
+        c = conn()
+        hit = c.execute("SELECT result_json FROM rera_cache WHERE name=?", (name.lower(),)).fetchone()
+        if hit:
+            return json.loads(hit["result_json"])
+        result = rera_lookup(name)
+        c.execute("INSERT OR REPLACE INTO rera_cache VALUES (?,?,?)",
+                  (name.lower(), json.dumps(result), datetime.now(timezone.utc).isoformat(timespec="seconds")))
+        c.commit()
+        return result
+
     return app
 
 
-app = create_app()
+app = create_app(scheduler=True)

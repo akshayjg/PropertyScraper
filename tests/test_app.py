@@ -168,3 +168,72 @@ def test_listings_include_age_yield_and_paperwork(tmp_path):
     r = c.get("/api/listings", params={"city": "bengaluru", "mode": "buy"}).json()[0]
     assert r["est_rent"] == 36000 and r["gross_yield"] == 4.8
     assert r["paperwork"] == ["A khata", "OC"] and r["stale"] is True and r["days_listed"] > 300
+
+# ---- phase 4 routes ----
+def client2(tmp_path, **kw):
+    p = str(tmp_path / "t.db"); db.connect(p)
+    spawned = []
+    return TestClient(create_app(p, spawn=lambda j, d: spawned.append(j), **kw)), p, spawned
+
+def seed_one(p, **kw):
+    base = dict(portal="magicbricks", listing_id="1", url="u", mode="rent", city="bengaluru", property_type="flat",
+                locality="Indiranagar", bhk=1, price_inr=30000, lat=12.9719, lng=77.6412)
+    base.update(kw)
+    db.upsert_listing(db.connect(p), Listing(**base), "2026-12-22T00:00:00+00:00")
+
+def test_shortlist_route_and_starred_filter(tmp_path):
+    c, p, _ = client2(tmp_path)
+    seed_one(p); seed_one(p, listing_id="2")
+    assert c.put("/api/shortlist/magicbricks/1", json={"starred": True, "note": "call owner"}).status_code == 200
+    rows = c.get("/api/listings", params={"city": "bengaluru", "mode": "rent", "starred_only": True}).json()
+    assert [(r["listing_id"], r["note"]) for r in rows] == [("1", "call owner")]
+
+def test_saved_searches_crud_and_run_now(tmp_path):
+    c, p, spawned = client2(tmp_path)
+    body = {"name": "1BHK Kora", "schedule": "daily", "sites": ["magicbricks"],
+            "filters": {"city": "bengaluru", "mode": "rent", "property_type": "flat", "bhk": [1], "localities": ["Koramangala"],
+                        "depth": "quick", "refresh": "quick", "budget_max": 40000}}
+    sid = c.post("/api/saved-searches", json=body).json()["id"]
+    assert c.get("/api/saved-searches").json()[0]["name"] == "1BHK Kora"
+    assert c.patch(f"/api/saved-searches/{sid}", json={"schedule": "weekly"}).json()["schedule"] == "weekly"
+    assert c.post(f"/api/saved-searches/{sid}/run").status_code == 200 and len(spawned) == 1
+    assert c.post("/api/saved-searches", json={**body, "schedule": "hourly"}).status_code == 422
+    assert c.delete(f"/api/saved-searches/{sid}").status_code == 200 and c.get("/api/saved-searches").json() == []
+
+def test_settings_hide_secrets_and_office_geocode(tmp_path):
+    c, p, _ = client2(tmp_path, geo_get=lambda url: [{"lat": "12.93", "lon": "77.62", "display_name": "Koramangala, Bengaluru"}])
+    c.put("/api/settings", json={"telegram_token": "secret-token", "telegram_chat_id": "42"})
+    s = c.get("/api/settings").json()
+    assert s["telegram_token"] == "set" and s["telegram_chat_id"] == "42" and "secret-token" not in str(s)
+    r = c.put("/api/settings/office", json={"query": "Koramangala"}).json()
+    assert r == {"office_lat": 12.93, "office_lng": 77.62, "office_label": "Koramangala, Bengaluru"}
+
+def test_commute_minutes_cached(tmp_path):
+    calls = []
+    def geo_get(url):
+        calls.append(url)
+        if "nominatim" in url: return [{"lat": "12.93", "lon": "77.62", "display_name": "Office"}]
+        return {"code": "Ok", "durations": [[0, 900]]}
+    c, p, _ = client2(tmp_path, geo_get=geo_get)
+    seed_one(p)
+    c.put("/api/settings/office", json={"query": "Office"})
+    assert c.post("/api/commute", json={"keys": ["magicbricks/1"]}).json() == {"magicbricks/1": 15}
+    assert c.post("/api/commute", json={"keys": ["magicbricks/1"]}).json() == {"magicbricks/1": 15}
+    assert sum("osrm" in u for u in calls) == 1
+
+def test_metro_distance_when_stations_cached(tmp_path):
+    import json as _j
+    c, p, _ = client2(tmp_path)
+    (tmp_path / "metro_bengaluru.json").write_text(_j.dumps([{"name": "Indiranagar", "lat": 12.9784, "lng": 77.6408}]))
+    seed_one(p)
+    r = c.get("/api/listings", params={"city": "bengaluru", "mode": "rent"}).json()[0]
+    assert r["metro_name"] == "Indiranagar" and 0.6 < r["metro_km"] < 0.9
+
+def test_rera_lookup_cached(tmp_path):
+    calls = []
+    def lookup(name):
+        calls.append(name); return [{"registration_no": "PRM/KA/RERA/1", "project_name": name, "status": "Approved"}]
+    c, p, _ = client2(tmp_path, rera_lookup=lookup)
+    assert c.get("/api/rera", params={"project": "Embassy Glade"}).json()[0]["registration_no"] == "PRM/KA/RERA/1"
+    c.get("/api/rera", params={"project": "embassy glade "})
+    assert calls == ["Embassy Glade"]
