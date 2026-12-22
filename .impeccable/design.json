@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-22T19:10:00+05:30",
+  "title": "Design System: Property Scraper",
+  "extensions": {
+    "colorMeta": {
+      "brand": { "role": "primary", "displayName": "Coral Action", "canonical": "#e0384b", "tonalRamp": ["#fdecee", "#f6a9b2", "#e0384b", "#c92c3f", "#8f1d2b"] },
+      "ink": { "role": "neutral", "displayName": "Slate Ink", "canonical": "#1d2230", "tonalRamp": ["#5d6473", "#3a4050", "#1d2230"] },
+      "subtle": { "role": "neutral", "displayName": "Cool Paper", "canonical": "#f6f7f9", "tonalRamp": ["#ffffff", "#f6f7f9", "#e6e8ec", "#d4d7de"] },
+      "good": { "role": "signal", "displayName": "Below-Area Green", "canonical": "#0b7a4b", "tonalRamp": ["#e6f4ec", "#0b7a4b"] },
+      "warn": { "role": "signal", "displayName": "Check-Price Amber", "canonical": "#8a5300", "tonalRamp": ["#fdf1da", "#8a5300"] },
+      "bad": { "role": "signal", "displayName": "Blocked Red", "canonical": "#b42318", "tonalRamp": ["#fdecea", "#b42318"] }
+    },
+    "typographyMeta": {
+      "title": { "displayName": "Results title", "purpose": "The descriptive search title, e.g. \"1 BHK flats for rent in Koramangala\"." },
+      "price": { "displayName": "Card price", "purpose": "The one bold figure on each listing card, tabular numerals." },
+      "price-detail": { "displayName": "Detail price", "purpose": "The price at the top of the detail drawer." },
+      "body": { "displayName": "Body", "purpose": "Default UI text with tabular numerals so figures align." },
+      "meta": { "displayName": "Meta", "purpose": "Site name, posted date, extras line on cards." }
+    },
+    "shadows": [
+      { "name": "shadow-1", "value": "0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08)", "purpose": "Badges on photos and map controls." },
+      { "name": "shadow-pop", "value": "0 12px 32px -8px rgba(16,24,40,.22), 0 4px 10px -4px rgba(16,24,40,.1)", "purpose": "Hover lift on cards and pins, popovers, floating map toggle." }
+    ],
+    "motion": [
+      { "name": "ease", "value": "cubic-bezier(.16, 1, .3, 1)", "purpose": "Exponential ease-out for hover lift, popovers and the drawer." },
+      { "name": "drawer-in", "value": "slide-in .32s", "purpose": "Detail drawer enters from the right; disabled under prefers-reduced-motion." }
+    ],
+    "breakpoints": [
+      { "name": "mobile", "value": "960px", "purpose": "Below this: list first, map behind a floating toggle, filters scroll sideways." }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button", "kind": "button", "refersTo": "button-primary",
+      "description": "Coral action button: Scrape, save settings. The only coral surface besides the saved heart.",
+      "html": "<button class=\"ds-btn-primary\"><svg viewBox=\"0 0 20 20\" width=\"18\" height=\"18\" aria-hidden=\"true\"><circle cx=\"9\" cy=\"9\" r=\"5.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"/><path d=\"m13.2 13.2 3.3 3.3\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"/></svg>Scrape</button>",
+      "css": ".ds-btn-primary{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 16px;border:0;border-radius:8px;background:var(--brand,#e0384b);color:#fff;font:600 15px Inter,system-ui,sans-serif;cursor:pointer;transition:background .15s}.ds-btn-primary:hover{background:var(--brand-hover,#c92c3f)}.ds-btn-primary:focus-visible{outline:2px solid var(--ink,#1d2230);outline-offset:2px}"
+    },
+    {
+      "name": "Ghost Button", "kind": "button", "refersTo": "button-ghost",
+      "description": "Secondary action on white with a hairline border: Save search, Send a test alert.",
+      "html": "<button class=\"ds-btn-ghost\">Save search</button>",
+      "css": ".ds-btn-ghost{display:inline-flex;align-items:center;height:40px;padding:0 16px;border:1px solid var(--line-strong,#d4d7de);border-radius:8px;background:#fff;color:var(--ink,#1d2230);font:600 15px Inter,system-ui,sans-serif;cursor:pointer}.ds-btn-ghost:hover{border-color:var(--ink,#1d2230)}.ds-btn-ghost:focus-visible{outline:2px solid var(--ink,#1d2230);outline-offset:2px}"
+    },
+    {
+      "name": "Filter Pill", "kind": "chip", "refersTo": "filter-pill",
+      "description": "Rounded filter control in the sticky bar; a set filter gets a subtle fill.",
+      "html": "<button class=\"ds-pill\">Koramangala</button> <button class=\"ds-pill ds-pill-set\">Up to ₹30,000</button>",
+      "css": ".ds-pill{display:inline-flex;align-items:center;height:38px;padding:0 34px 0 16px;border:1px solid var(--line-strong,#d4d7de);border-radius:999px;background:#fff url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%231d2230' stroke-width='1.5'/%3E%3C/svg%3E\") right 12px center/12px no-repeat;font:600 15px Inter,system-ui,sans-serif;color:var(--ink,#1d2230);cursor:pointer}.ds-pill:hover{border-color:var(--ink,#1d2230)}.ds-pill-set{background-color:var(--subtle,#f6f7f9)}"
+    },
+    {
+      "name": "Segmented Control", "kind": "chip", "refersTo": "segmented",
+      "description": "Buy / Rent and scrape depth; the chosen segment fills ink.",
+      "html": "<div class=\"ds-seg\"><span>Buy</span><span class=\"on\">Rent</span></div>",
+      "css": ".ds-seg{display:inline-flex;padding:3px;border:1px solid var(--line-strong,#d4d7de);border-radius:999px;background:#fff;font:600 15px Inter,system-ui,sans-serif}.ds-seg span{display:inline-flex;align-items:center;height:30px;padding:0 14px;border-radius:999px;color:var(--muted,#5d6473);cursor:pointer}.ds-seg span.on{background:var(--ink,#1d2230);color:#fff}"
+    },
+    {
+      "name": "Listing Card", "kind": "card", "refersTo": "listing-card",
+      "description": "Photo-first card: 3:2 photo with deal badge and heart, then price and ₹/sq ft on one row, facts, area, extras.",
+      "html": "<article class=\"ds-card\"><div class=\"ds-card-media\"><span class=\"ds-badge\">52% below area</span><span class=\"ds-heart\" aria-hidden=\"true\">♡</span></div><div class=\"ds-card-row\"><b>₹12,999<small>/mo</small></b><span>₹20/sq ft</span></div><div class=\"ds-card-facts\">1 BHK · 650 sq ft · Furnished</div><div class=\"ds-card-meta\">Koramangala · 1.5 km to Central Silk Board metro</div></article>",
+      "css": ".ds-card{width:280px;font:15px/1.5 Inter,system-ui,sans-serif;color:var(--ink,#1d2230);cursor:pointer}.ds-card-media{position:relative;aspect-ratio:3/2;border-radius:12px;background:var(--subtle,#f6f7f9);transition:box-shadow .2s cubic-bezier(.16,1,.3,1)}.ds-card:hover .ds-card-media{box-shadow:0 12px 32px -8px rgba(16,24,40,.22),0 4px 10px -4px rgba(16,24,40,.1)}.ds-badge{position:absolute;top:10px;left:10px;padding:3px 9px;border-radius:999px;background:#fff;color:var(--good,#0b7a4b);font-size:12px;font-weight:600;box-shadow:0 1px 3px rgba(16,24,40,.15)}.ds-heart{position:absolute;top:8px;right:12px;font-size:22px;color:#fff}.ds-card-row{display:flex;justify-content:space-between;align-items:baseline;margin-top:10px}.ds-card-row b{font-size:18px;font-weight:700}.ds-card-row small,.ds-card-row span{font-size:13px;font-weight:500;color:var(--muted,#5d6473)}.ds-card-facts{font-size:14.5px}.ds-card-meta{font-size:13px;color:var(--muted,#5d6473)}"
+    },
+    {
+      "name": "Price Pin", "kind": "custom", "refersTo": "price-pin",
+      "description": "Map marker as a price pill; green text when below area, amber for check price; hover lifts it, selection fills ink.",
+      "html": "<span class=\"ds-pin\">₹25k</span> <span class=\"ds-pin ds-pin-deal\">₹15k</span> <span class=\"ds-pin ds-pin-active\">₹13k</span>",
+      "css": ".ds-pin{display:inline-block;padding:4px 9px;border-radius:999px;background:#fff;color:var(--ink,#1d2230);font:700 12.5px/1.2 Inter,system-ui,sans-serif;box-shadow:0 1px 3px rgba(16,24,40,.25),0 0 0 1px rgba(16,24,40,.06);transition:transform .18s cubic-bezier(.16,1,.3,1)}.ds-pin:hover{transform:scale(1.14);box-shadow:0 12px 32px -8px rgba(16,24,40,.22),0 0 0 2px var(--ink,#1d2230)}.ds-pin-deal{color:var(--good,#0b7a4b)}.ds-pin-active{background:var(--ink,#1d2230);color:#fff}"
+    },
+    {
+      "name": "Text Input", "kind": "input", "refersTo": "input",
+      "description": "Settings and popover inputs: hairline border, 8px radius.",
+      "html": "<label class=\"ds-field\"><span>Office address or area</span><input placeholder=\"e.g. Embassy Tech Village, Bellandur\"></label>",
+      "css": ".ds-field{display:flex;flex-direction:column;gap:4px;font:15px Inter,system-ui,sans-serif}.ds-field span{font-size:12px;font-weight:600;color:var(--muted,#5d6473)}.ds-field input{height:40px;padding:0 12px;border:1px solid var(--line-strong,#d4d7de);border-radius:8px;background:#fff;font:inherit;color:var(--ink,#1d2230)}.ds-field input:focus-visible{outline:2px solid var(--ink,#1d2230);outline-offset:2px}"
+    },
+    {
+      "name": "Tabs", "kind": "nav", "refersTo": "tabs",
+      "description": "Header text tabs; the active tab is ink with a 2px underline.",
+      "html": "<nav class=\"ds-tabs\"><a class=\"on\">Results</a><a>Saved &amp; alerts</a><a>Site health</a></nav>",
+      "css": ".ds-tabs{display:flex;gap:4px;font:600 15px Inter,system-ui,sans-serif}.ds-tabs a{position:relative;padding:8px 12px;border-radius:999px;color:var(--muted,#5d6473);cursor:pointer}.ds-tabs a:hover{background:var(--subtle,#f6f7f9);color:var(--ink,#1d2230)}.ds-tabs a.on{color:var(--ink,#1d2230)}.ds-tabs a.on::after{content:\"\";position:absolute;left:12px;right:12px;bottom:-4px;height:2px;background:var(--ink,#1d2230)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Calm Portal",
+    "overview": "The property-portal standard at Airbnb, Zillow and Housing.com craft, chosen on purpose. A white workspace where the photo-card list and the price-pin map are one instrument: hover a card and its pin lifts, hover a pin and its card rings. Colour is spent only where it means something: coral for actions and saved listings, green for below-area deals, amber for prices to check.",
+    "keyCharacteristics": ["White ground, slate ink, cool hairlines", "One coral accent for actions and selection", "Photo-first 3:2 cards with price and ₹/sq ft on one row", "Price-pill map markers synced with the list", "Inter with tabular numerals", "Muted OpenStreetMap tiles so pins carry the map"],
+    "rules": [
+      { "name": "Colour Means Something", "body": "Coral only on primary actions, selection and the saved heart; green only for below area; amber only for check price.", "section": "colors" },
+      { "name": "One Face", "body": "Inter throughout, weights 400-700, tabular numerals for every figure.", "section": "typography" },
+      { "name": "Shadows Answer Intent", "body": "Resting surfaces use hairlines; shadows appear on hover, popovers and floating controls.", "section": "elevation" }
+    ],
+    "dos": ["Do lead the results with a descriptive search title", "Do show the deal basis (median, number of listings) in the detail drawer", "Do keep filters to one row of pills on desktop"],
+    "donts": ["Don't add banners, ad tiles or promotional strips", "Don't stack badges: hide \"New\" when most cards would carry it", "Don't show full-colour map tiles", "Don't introduce a second typeface"]
+  }
+}

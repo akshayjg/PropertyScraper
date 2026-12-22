@@ -14,7 +14,15 @@ const ICON_OUT = '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M8 2h4v4M
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
-const ICON_STAR = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5l2.3 4.7 5.2.8-3.8 3.7.9 5.2L10 14.4l-4.6 2.5.9-5.2-3.8-3.7 5.2-.8z" fill="none" stroke="#6a5a4d" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+const ICON_STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.3s-7.8-4.6-7.8-10.2A4.4 4.4 0 0 1 12 7.4a4.4 4.4 0 0 1 7.8 2.7c0 5.6-7.8 10.2-7.8 10.2z" stroke-linejoin="round"/></svg>';
+const ICON_NOPHOTO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V20H4z M9.5 20v-5h5v5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+function shortPrice(n) {  // map pills: ₹13k, ₹48L, ₹1.2Cr
+  if (n == null) return "—";
+  if (n >= 1e7) return `₹${(n / 1e7).toFixed(n >= 1e8 ? 0 : 1).replace(/\.0$/, "")}Cr`;
+  if (n >= 1e5) return `₹${Math.round(n / 1e5)}L`;
+  if (n >= 1e3) return `₹${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1).replace(/\.0$/, "")}k`;
+  return `₹${n}`;
+}
 const state = { fit: true, meta: null, listings: [], selected: null, jobId: null, timers: [], map: null, markers: null, byKey: {},
   settings: {}, commute: {}, finishedEmpty: false };
 
@@ -40,7 +48,8 @@ function shortDate(iso) {
 }
 function key(l) { return `${l.portal}/${l.listing_id}`; }
 function siteLabel(name) { return state.meta.sites.find((s) => s.name === name)?.label ?? name; }
-function goodImage(u) { return u && /^https?:\/\//.test(u) ? u : null; }
+const NOT_A_PHOTO = /\/static\/img\/|notxt|no[-_]?image|default[-_]?(img|image|photo)|apt_map_images/i;  // stand-ins, map tiles
+function goodImage(u) { return u && /^https?:\/\//.test(u) && !NOT_A_PHOTO.test(u) ? u : null; }
 function safeUrl(u) { return /^https?:\/\//i.test(String(u || "")) ? u : "#"; }
 function priceDropped(l) { return l.prev_price != null && l.price_inr != null && l.price_inr < l.prev_price; }
 function minutes(k) { const m = state.commute[k]; return m == null ? null : m; }
@@ -111,6 +120,17 @@ function refreshAvailability() {
   $("#depth-hint").textContent = DEPTH_HINTS[$("input[name=depth]:checked").value];
   $("#budget-min-hint").textContent = budgetHint($("#budget-min").value);
   $("#budget-max-hint").textContent = budgetHint($("#budget-max").value);
+  // pill summaries: what each folded filter is set to
+  const lo = $("#budget-min").value, hi = $("#budget-max").value;
+  $("#budget-summary").textContent = lo && hi ? `${rupees(Number(lo))} – ${rupees(Number(hi))}` : hi ? `Up to ${rupees(Number(hi))}`
+    : lo ? `From ${rupees(Number(lo))}` : "Any budget";
+  $("#budget-picker").classList.toggle("is-set", Boolean(lo || hi));
+  const usable = state.meta.sites.filter((s) => !$(`#site-${s.name}`).disabled);
+  const ticked = usable.filter((s) => $(`#site-${s.name}`).checked);
+  const depthName = { quick: "Quick", standard: "Standard", everything: "Everything" }[$("input[name=depth]:checked").value];
+  $("#sites-summary").textContent = (!ticked.length ? "No sites" : ticked.length === usable.length ? `All sites (${usable.length})`
+    : ticked.length === 1 ? ticked[0].label : `${ticked.length} sites`) + ` · ${depthName}`;
+  $("#sites-picker").classList.toggle("is-set", ticked.length !== usable.length);
 }
 
 function renderLocalities() {
@@ -172,14 +192,24 @@ function collapse(rows) {
   return rows.filter((r) => keep.has(r));
 }
 
+const TYPE_NOUN = { flat: "flats", builder_floor: "builder floors", house_villa: "houses & villas", plot: "plots",
+  pg_room: "PGs & rooms", commercial: "commercial spaces" };
+function searchTitle(f) {  // "1 BHK flats for rent in Koramangala"
+  const bhk = f.bhk.length && !NO_BHK_TYPES.has(f.property_type) ? `${f.bhk.map((b) => (b >= 5 ? "5+" : b)).join(", ")} BHK ` : "";
+  const where = f.localities.length === 1 ? f.localities[0] : f.localities.length ? `${f.localities.length} areas`
+    : state.meta.cities[f.city].label;
+  const what = f.property_type === "plot" && f.mode === "buy" ? "plots for sale" : `${TYPE_NOUN[f.property_type]} ${f.mode === "rent" ? "for rent" : "for sale"}`;
+  return `${bhk}${what} in ${where}`.replace(/^./, (c) => c.toUpperCase());
+}
+
 function renderListings() {
   const all = sorted(state.listings);
   const rows = collapse(all);
   const f = form();
   const dupes = all.length - rows.length;
-  $("#count").textContent = all.length
-    ? `${rows.length.toLocaleString("en-IN")} ${rows.length === 1 ? "listing" : "listings"}${dupes ? ` (${dupes} duplicate${dupes === 1 ? "" : "s"} hidden)` : ""}${all.length >= 2000 ? " · first 2,000 shown" : ""}`
-    : "No listings";
+  $("#count").innerHTML = `${esc(searchTitle(f))} <span class="count-sub">${all.length
+    ? `${rows.length.toLocaleString("en-IN")} ${rows.length === 1 ? "listing" : "listings"}${dupes ? ` · ${dupes} duplicate${dupes === 1 ? "" : "s"} hidden` : ""}${all.length >= 2000 ? " · first 2,000 shown" : ""}`
+    : "No listings yet"}</span>`;
   if (!rows.length) {
     $("#cards").innerHTML = state.finishedEmpty
       ? `<div class="empty"><h2>0 results for this search</h2>
@@ -188,12 +218,13 @@ function renderListings() {
       <p>Pick the sites and press Scrape. Results appear here as each page arrives, and stay saved for next time.</p></div>`;
   } else {
     const per = f.mode === "rent" ? "<small>/mo</small>" : "";
+    const showNew = rows.filter(isNew).length < rows.length / 2;  // a badge on every card carries no information
     $("#cards").innerHTML = rows.map((l) => {
       const img = goodImage(l.image_url);
       const badges = [l.deal_pct >= 10 && `<span class="badge deal">${l.deal_pct}% below area</span>`,
         l.deal_flag === "check_price" && '<span class="badge check">Check price</span>',
         priceDropped(l) && '<span class="badge drop">Price dropped</span>',
-        isNew(l) && '<span class="badge new">New</span>',
+        showNew && isNew(l) && '<span class="badge new">New</span>',
         l.stale && `<span class="badge stale">${l.days_listed}d on market</span>`].filter(Boolean).join("");
       const mins = minutes(key(l));
       const extras = [l.gross_yield != null && `Rent ~${rupees(l.est_rent)}/mo · ${l.gross_yield}% yield`,
@@ -202,14 +233,14 @@ function renderListings() {
         .filter(Boolean).map((x) => `<span>${x}</span>`).join("");
       const more = $("#hide-dupes").checked && l.group_size > 1 ? ` · on ${l.group_size} listings` : "";
       const psf = l.price_per_sqft && l.property_type !== "pg_room"
-        ? ` <small>· ₹${Math.round(l.price_per_sqft).toLocaleString("en-IN")}/sq ft</small>` : "";
+        ? `<span class="psf">₹${Math.round(l.price_per_sqft).toLocaleString("en-IN")}/sq ft</span>` : "";
       return `<div class="card${state.selected === key(l) ? " is-active" : ""}" data-key="${esc(key(l))}" tabindex="0" aria-label="${esc(factsLine(l) || "Listing")}, ${esc(rupees(l.price_inr))}">
         <div class="card-media">${img ? `<img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
-          : `<span class="noimg">${esc(TYPE_LABELS[l.property_type] || "")}</span>`}
+          : `<span class="noimg">${ICON_NOPHOTO}<span>No photo</span></span>`}
           ${badges ? `<span class="badges">${badges}</span>` : ""}
-          <button type="button" class="star" data-star="${esc(key(l))}" aria-pressed="${l.starred ? "true" : "false"}" aria-label="${l.starred ? "Remove from shortlist" : "Add to shortlist"}">${ICON_STAR}</button></div>
+          <button type="button" class="star" data-star="${esc(key(l))}" aria-pressed="${l.starred ? "true" : "false"}" aria-label="${l.starred ? "Remove from saved" : "Save listing"}">${ICON_STAR}</button></div>
         <div class="card-body">
-          <div class="price">${rupees(l.price_inr)}${l.price_inr != null ? per : ""}${psf}</div>
+          <div class="price-row"><div class="price">${rupees(l.price_inr)}${l.price_inr != null ? per : ""}</div>${psf}</div>
           <div class="facts">${esc(factsLine(l)) || "&nbsp;"}</div>
           <div class="where">${esc([l.project_name, l.locality].filter(Boolean).join(", "))}</div>
           ${extras ? `<div class="extras">${extras}</div>` : ""}
@@ -217,7 +248,9 @@ function renderListings() {
         </div></div>`;
     }).join("");
     $$("#cards img").forEach((img) => img.addEventListener("error", () => {
-      img.replaceWith(Object.assign(document.createElement("span"), { className: "noimg", textContent: "No photo" }));
+      const ph = Object.assign(document.createElement("span"), { className: "noimg" });
+      ph.innerHTML = `${ICON_NOPHOTO}<span>No photo</span>`;
+      img.replaceWith(ph);
     }, { once: true }));
   }
   renderMarkers(rows);
@@ -227,12 +260,16 @@ function renderListings() {
 function initMap() {
   const c = state.meta.cities[$("#city").value].center;
   state.map = L.map("map", { scrollWheelZoom: true }).setView(c, 12);
+  // OpenStreetMap labels Indian cities in the local script plus English; tiles are muted in CSS so the price pins
+  // carry the map. (Esri's light grey basemap shows Hindi labels over every city; CARTO's light tiles now need a key.)
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
   }).addTo(state.map);
   // overlapping pins are grouped into a count bubble (plugin optional: plain layer if it didn't load)
-  state.markers = (L.markerClusterGroup ? L.markerClusterGroup({ maxClusterRadius: 40, showCoverageOnHover: false })
-    : L.layerGroup()).addTo(state.map);
+  state.markers = (L.markerClusterGroup ? L.markerClusterGroup({
+    maxClusterRadius: 44, showCoverageOnHover: false,
+    iconCreateFunction: (c) => L.divIcon({ className: "cluster-pin", html: `<span>${c.getChildCount()}</span>`, iconSize: [0, 0] }),
+  }) : L.layerGroup()).addTo(state.map);
 }
 
 function renderMarkers(rows) {
@@ -241,19 +278,34 @@ function renderMarkers(rows) {
   const pts = [];
   rows.forEach((l) => {
     if (l.lat == null || l.lng == null) return;
-    const active = state.selected === key(l);
-    const fill = (l.deal_pct ?? 0) >= 10 || priceDropped(l) ? "#2f6b3f" : "#a8461f";
-    const m = L.circleMarker([l.lat, l.lng], l.geo_approx
-      ? { radius: active ? 9 : 7, weight: 2, color: fill, dashArray: "3 3", fillColor: fill, fillOpacity: .15 }
-      : { radius: active ? 9 : 6, weight: active ? 3 : 1.5, color: "#fffdf9", fillColor: fill, fillOpacity: .9 }
+    const cls = ["price-pin", (l.deal_pct ?? 0) >= 10 && "deal", l.deal_flag === "check_price" && "check", l.geo_approx && "approx",
+      state.selected === key(l) && "is-active"].filter(Boolean).join(" ");
+    // price-tag pins, as on the portals; hovering a pin rings its card and vice versa
+    const m = L.marker([l.lat, l.lng], { icon: L.divIcon({ className: cls, html: `<span>${esc(shortPrice(l.price_inr))}</span>`, iconSize: [0, 0] }),
+      keyboard: false, riseOnHover: true }
     ).bindPopup(`<b>${esc(rupees(l.price_inr))}</b><br>${esc(factsLine(l))}<br>${esc(l.locality || "")}${l.geo_approx ? "<br><i>Approximate location (area centre)</i>" : ""}<br>
       <a href="#" data-open="${esc(key(l))}">Details</a>`);
     m.on("click", () => select(key(l), { scroll: true }));
+    m.on("mouseover", () => document.querySelector(`.card[data-key="${CSS.escape(key(l))}"]`)?.classList.add("is-hover"));
+    m.on("mouseout", () => document.querySelector(`.card[data-key="${CSS.escape(key(l))}"]`)?.classList.remove("is-hover"));
     m.addTo(state.markers);
     state.byKey[key(l)] = m;
     pts.push([l.lat, l.lng]);
   });
-  if (pts.length && state.fit) { state.map.fitBounds(pts, { padding: [30, 30], maxZoom: 15 }); state.fit = false; }
+  state.lastPts = pts;
+  if (pts.length && state.fit && state.map.getContainer().offsetWidth) {
+    state.map.fitBounds(pts, { padding: [40, 40], maxZoom: 15 });
+    state.fit = false;
+  }
+}
+
+// the pin for a listing, or the count bubble it is grouped into, lights up while its card is hovered
+function pinHover(k, on) {
+  const m = state.byKey[k];
+  if (!m) return;
+  const shown = state.markers.getVisibleParent ? state.markers.getVisibleParent(m) : m;
+  shown?.getElement?.()?.classList.toggle("is-hover", on);
+  if (shown === m) m.setZIndexOffset(on ? 1000 : 0);
 }
 
 /* ---------- detail ---------- */
@@ -262,6 +314,8 @@ async function select(k, { scroll = false, open = true } = {}) {
   $$(".card.is-active").forEach((c) => c.classList.remove("is-active"));
   const card = document.querySelector(`.card[data-key="${CSS.escape(k)}"]`);
   if (card) { card.classList.add("is-active"); if (scroll) card.scrollIntoView({ behavior: "smooth", block: "nearest" }); }
+  $$(".price-pin.is-active").forEach((el) => el.classList.remove("is-active"));
+  state.byKey[k]?.getElement?.()?.classList.add("is-active");
   if (open) await openDetail(k);
 }
 
@@ -467,7 +521,7 @@ async function loadHealth() {
   $("#health-rows").innerHTML = rows.length ? rows.map((r) => `<tr><td>${esc(siteLabel(r.site))}</td>
     <td><span class="chip ${esc(r.status)}">${esc(HEALTH_LABELS[r.status] || r.status)}</span></td>
     <td>${r.last_count ?? "—"}</td><td>${esc(r.last_run ? new Date(r.last_run).toLocaleString("en-IN") : "—")}</td>
-    <td>${esc(r.last_error || "")}</td></tr>`).join("")
+    <td>${r.last_error ? esc(r.last_error) : '<span class="muted">—</span>'}</td></tr>`).join("")
     : `<tr><td colspan="5" class="muted">No site has run yet.</td></tr>`;
 }
 
@@ -476,6 +530,9 @@ function showTab(which) {
     $(`#tab-${t}`).setAttribute("aria-selected", String(t === which));
     $(`#view-${t}`).hidden = t !== which;
   });
+  $("#search").hidden = which !== "results";  // filters only scope the results
+  $("#save-search-btn").hidden = which !== "results";
+  $("#scrape-btn").hidden = which !== "results";
   if (which === "health") loadHealth();
   else if (which === "saved") { loadSaved(); loadSettings(); }
   else state.map?.invalidateSize();
@@ -564,6 +621,7 @@ async function boot() {
   document.addEventListener("click", (e) => {
     const picker = $("#loc-picker");
     if (picker.open && !picker.contains(e.target)) picker.open = false;
+    $$("details.pop[open]").forEach((d) => { if (!d.contains(e.target)) d.open = false; });
     const star = e.target.closest("[data-star]");
     if (star) {
       e.stopPropagation();
@@ -596,6 +654,24 @@ async function boot() {
   $("#tab-results").addEventListener("click", () => showTab("results"));
   $("#tab-health").addEventListener("click", () => showTab("health"));
   $("#tab-saved").addEventListener("click", () => showTab("saved"));
+  // small screens: list first, the map one tap away
+  $("#map-toggle").addEventListener("click", (e) => {
+    const on = $("#view-results").classList.toggle("show-map");
+    e.currentTarget.setAttribute("aria-pressed", String(on));
+    e.currentTarget.querySelector("span").textContent = on ? "Show list" : "Show map";
+    if (on) setTimeout(() => {
+      state.map.invalidateSize();
+      if (state.fit && state.lastPts?.length) { state.map.fitBounds(state.lastPts, { padding: [40, 40], maxZoom: 15 }); state.fit = false; }
+    }, 0);
+  });
+  $("#cards").addEventListener("mouseover", (e) => {
+    const card = e.target.closest(".card");
+    if (card) pinHover(card.dataset.key, true);
+  });
+  $("#cards").addEventListener("mouseout", (e) => {
+    const card = e.target.closest(".card");
+    if (card && !card.contains(e.relatedTarget)) pinHover(card.dataset.key, false);
+  });
   $("#starred-only").addEventListener("change", loadListings);
   $("#save-search-btn").addEventListener("click", saveCurrentSearch);
   document.addEventListener("keydown", (e) => {

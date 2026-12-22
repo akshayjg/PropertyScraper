@@ -6,7 +6,7 @@
   <title>Property Scraper</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,650&family=Inter:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="">
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" integrity="sha384-pmjIAcz2bAn0xukfxADbZIb3t8oRT9Sv0rvO+BR5Csr6Dhqq+nZs59P0pPKQJkEV" crossorigin="">
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" integrity="sha384-wgw+aLYNQ7dlhK47ZPK7FRACiq7ROZwgFNg0m04avm4CaXS+Z9Y7nMu8yNjBKYC+" crossorigin="">
@@ -14,82 +14,89 @@
 </head>
 <body>
   <header class="top">
-    <h1 class="brand">Property Scraper</h1>
+    <a class="brand" href="/" aria-label="Property Scraper home">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 10.5 12 4l8.5 6.5V20a1 1 0 0 1-1 1H15v-6H9v6H4.5a1 1 0 0 1-1-1z" fill="currentColor"/></svg>
+      <span>Property Scraper</span>
+    </a>
     <nav class="tabs" role="tablist" aria-label="Views">
       <button role="tab" id="tab-results" aria-selected="true" aria-controls="view-results">Results</button>
-      <button role="tab" id="tab-saved" aria-selected="false" aria-controls="view-saved">Saved &amp; alerts</button>
-      <button role="tab" id="tab-health" aria-selected="false" aria-controls="view-health">Site health</button>
+      <button role="tab" id="tab-saved" aria-selected="false" aria-controls="view-saved"><span class="long">Saved &amp; alerts</span><span class="short" aria-hidden="true">Saved</span></button>
+      <button role="tab" id="tab-health" aria-selected="false" aria-controls="view-health"><span class="long">Site health</span><span class="short" aria-hidden="true">Health</span></button>
     </nav>
+    <div class="top-actions">
+      <button type="button" class="btn ghost" id="save-search-btn" aria-label="Save this search">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 3.5h9v13l-4.5-3-4.5 3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+        <span class="label">Save search</span></button>
+      <button type="submit" form="search" class="btn primary" id="scrape-btn">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m13.2 13.2 3.3 3.3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        Scrape</button>
+    </div>
   </header>
 
-  <form id="search" class="search" autocomplete="off">
-    <div class="row">
-      <label class="field">
-        <span>City</span>
-        <select id="city"></select>
-      </label>
+  <form id="search" class="filters" autocomplete="off" aria-label="Search filters">
+    <label class="pill select-pill">
+      <span class="sr-only">City</span>
+      <select id="city"></select>
+    </label>
 
-      <fieldset class="segmented" aria-label="Buy or rent">
-        <label><input type="radio" name="mode" value="buy" checked><span>Buy</span></label>
-        <label><input type="radio" name="mode" value="rent"><span>Rent</span></label>
-      </fieldset>
+    <fieldset class="segmented" aria-label="Buy or rent">
+      <label><input type="radio" name="mode" value="buy" checked><span>Buy</span></label>
+      <label><input type="radio" name="mode" value="rent"><span>Rent</span></label>
+    </fieldset>
 
-      <label class="field">
-        <span>Type</span>
-        <select id="type"></select>
-      </label>
+    <label class="pill select-pill">
+      <span class="sr-only">Property type</span>
+      <select id="type"></select>
+    </label>
 
-      <fieldset class="chips" id="bhk-group" aria-label="Bedrooms">
-        <legend>BHK</legend>
-        <label><input type="checkbox" name="bhk" value="1"><span>1</span></label>
-        <label><input type="checkbox" name="bhk" value="2"><span>2</span></label>
-        <label><input type="checkbox" name="bhk" value="3"><span>3</span></label>
-        <label><input type="checkbox" name="bhk" value="4"><span>4</span></label>
-        <label><input type="checkbox" name="bhk" value="5"><span>5+</span></label>
-      </fieldset>
+    <fieldset class="chips" id="bhk-group" aria-label="Bedrooms (BHK)">
+      <legend class="sr-only">BHK</legend>
+      <label><input type="checkbox" name="bhk" value="1"><span>1 BHK</span></label>
+      <label><input type="checkbox" name="bhk" value="2"><span>2</span></label>
+      <label><input type="checkbox" name="bhk" value="3"><span>3</span></label>
+      <label><input type="checkbox" name="bhk" value="4"><span>4</span></label>
+      <label><input type="checkbox" name="bhk" value="5"><span>5+</span></label>
+    </fieldset>
 
-      <details class="field picker" id="loc-picker">
-        <summary><span class="picker-label">Areas</span><span id="loc-summary">All areas</span></summary>
-        <div class="picker-body">
-          <label class="sr-only" for="loc-filter">Filter areas</label>
-          <input id="loc-filter" type="search" placeholder="Type to filter areas">
-          <div id="loc-list" class="picker-list"></div>
-          <button type="button" class="link" id="loc-clear">Clear areas</button>
-        </div>
-      </details>
-
-      <div class="budget">
-        <label class="field">
-          <span>Min ₹</span>
-          <input id="budget-min" type="number" min="0" step="1000" inputmode="numeric" placeholder="Any">
-          <small id="budget-min-hint" aria-live="polite"></small>
-        </label>
-        <label class="field">
-          <span>Max ₹</span>
-          <input id="budget-max" type="number" min="0" step="1000" inputmode="numeric" placeholder="Any">
-          <small id="budget-max-hint" aria-live="polite"></small>
-        </label>
+    <details class="pill pop" id="loc-picker">
+      <summary><span id="loc-summary">All areas</span></summary>
+      <div class="pop-body">
+        <label class="sr-only" for="loc-filter">Filter areas</label>
+        <input id="loc-filter" type="search" placeholder="Search areas">
+        <div id="loc-list" class="pick-list"></div>
+        <button type="button" class="link" id="loc-clear">Clear areas</button>
       </div>
-    </div>
+    </details>
 
-    <div class="row row-second">
-      <fieldset class="sites" id="sites" aria-label="Sites to scrape">
-        <legend>Sites</legend>
-      </fieldset>
-
-      <fieldset class="segmented depth" aria-label="How deep to scrape">
-        <legend>Depth</legend>
-        <label title="3 pages per site, about 15 seconds"><input type="radio" name="depth" value="quick"><span>Quick look</span></label>
-        <label title="50 pages per site, about 5 minutes"><input type="radio" name="depth" value="standard" checked><span>Standard</span></label>
-        <label title="No page limit. Wide searches can take hours."><input type="radio" name="depth" value="everything"><span>Everything</span></label>
-      </fieldset>
-      <p class="depth-hint" id="depth-hint">About 5 minutes per site</p>
-
-      <div class="actions">
-        <button type="button" class="secondary" id="save-search-btn">Save search</button>
-        <button type="submit" class="primary" id="scrape-btn">Scrape</button>
+    <details class="pill pop" id="budget-picker">
+      <summary><span id="budget-summary">Any budget</span></summary>
+      <div class="pop-body budget">
+        <label class="field"><span>Min ₹</span>
+          <input id="budget-min" type="number" min="0" step="1000" inputmode="numeric" placeholder="No min">
+          <small id="budget-min-hint" aria-live="polite"></small></label>
+        <label class="field"><span>Max ₹</span>
+          <input id="budget-max" type="number" min="0" step="1000" inputmode="numeric" placeholder="No max">
+          <small id="budget-max-hint" aria-live="polite"></small></label>
+        <p class="muted small">Budget only filters what's shown, so the area comparisons stay fair.</p>
       </div>
-    </div>
+    </details>
+
+    <details class="pill pop" id="sites-picker">
+      <summary><span id="sites-summary">All sites</span></summary>
+      <div class="pop-body">
+        <fieldset class="sites" id="sites" aria-label="Sites to scrape"><legend class="pop-title">Sites</legend></fieldset>
+        <fieldset class="depth-group" aria-label="How deep to scrape">
+          <legend class="pop-title">How deep</legend>
+          <div class="segmented depth">
+            <label title="3 pages per site, about 15 seconds"><input type="radio" name="depth" value="quick"><span>Quick</span></label>
+            <label title="50 pages per site, about 5 minutes"><input type="radio" name="depth" value="standard" checked><span>Standard</span></label>
+            <label title="No page limit. Wide searches can take hours."><input type="radio" name="depth" value="everything"><span>Everything</span></label>
+          </div>
+          <p class="depth-hint" id="depth-hint">About 5 minutes per site</p>
+        </fieldset>
+      </div>
+    </details>
+
     <p class="form-msg" id="form-msg" role="status" aria-live="polite"></p>
   </form>
 
@@ -98,9 +105,9 @@
   <main id="view-results" role="tabpanel" aria-labelledby="tab-results" class="results">
     <div class="list-col">
       <div class="list-bar">
-        <p id="count" class="count">Loading…</p>
-        <label class="sort">
-          <span>Sort</span>
+        <h1 id="count" class="count">Loading…</h1>
+        <label class="pill select-pill sort">
+          <span class="sr-only">Sort</span>
           <select id="sort">
             <option value="deal">Best deal first</option>
             <option value="recent">Newest seen</option>
@@ -113,8 +120,8 @@
             <option value="stale">Longest on market</option>
           </select>
         </label>
-        <label class="toggle"><input type="checkbox" id="hide-dupes" checked> Hide duplicates</label>
-        <label class="toggle"><input type="checkbox" id="starred-only"> Starred only</label>
+        <label class="toggle"><input type="checkbox" id="hide-dupes" checked><span>Hide duplicates</span></label>
+        <label class="toggle"><input type="checkbox" id="starred-only"><span>Saved only</span></label>
         <a id="csv" class="link" href="#" download>Export CSV</a>
       </div>
       <div id="cards" class="cards"></div>
@@ -122,6 +129,9 @@
     <div class="map-col">
       <div id="map" class="map" aria-label="Map of listings"></div>
     </div>
+    <button type="button" class="map-toggle" id="map-toggle" aria-pressed="false">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5 7 3l6 2 4.5-2v12L13 17l-6-2-4.5 2z M7 3v12 M13 5v12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+      <span>Show map</span></button>
     <aside id="detail" class="detail" aria-labelledby="detail-title" tabindex="-1" hidden></aside>
   </main>
 
@@ -144,8 +154,8 @@
         <label class="field"><span>Password or app password</span><input type="password" id="smtp_password"></label>
         <label class="field"><span>Send to</span><input type="email" id="email_to"></label>
       </fieldset>
-      <div class="actions"><button type="submit" class="primary">Save alert settings</button>
-        <button type="button" class="secondary" id="test-alert">Send a test alert</button></div>
+      <div class="actions"><button type="submit" class="btn primary">Save alert settings</button>
+        <button type="button" class="btn ghost" id="test-alert">Send a test alert</button></div>
       <p class="form-msg" id="settings-msg" role="status" aria-live="polite"></p>
     </form>
 
@@ -153,7 +163,7 @@
     <p class="muted">Used to show drive time from each listing (OpenStreetMap routing, no traffic).</p>
     <form id="office-form" class="settings row" autocomplete="off">
       <label class="field grow"><span>Office address or area</span><input type="text" id="office-query" placeholder="e.g. Embassy Tech Village, Bellandur"></label>
-      <button type="submit" class="primary">Set office</button>
+      <button type="submit" class="btn primary">Set office</button>
     </form>
     <p class="form-msg" id="office-msg" role="status" aria-live="polite"></p>
   </section>
