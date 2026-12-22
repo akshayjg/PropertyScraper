@@ -12,7 +12,7 @@ The data is for personal research and isn't republished. Scraped data (`data/`) 
 - **Follows robots.txt.** Paths a site disallows are refused. MagicBricks disallows search URLs with `proptype=`, so the scraper uses the site's allowed JSON search instead.
 - **Stops when told no.** On HTTP 403 or 429, a CAPTCHA or a bot challenge, that site stops at once. It's marked **Blocked** on the Site health tab. No CAPTCHA solving, no proxy rotation, no logging in.
 - **No personal data.** Owner, agent or broker names, phone numbers, emails and profile links are never stored. Fields are copied from an approved list only, and descriptions and saved debug pages are scrubbed before they're written. Debug pages delete themselves after 14 days.
-- **Resumable.** Progress is saved after every page, so a job that's interrupted picks up where it stopped.
+- **Resumable.** Progress is saved after every page. If a scrape is interrupted (the app closed, or the PC slept) or a site blocked it, press **Scrape** again with the same search and sites: it continues from the last saved page instead of starting over.
 
 ## Setup (Windows)
 

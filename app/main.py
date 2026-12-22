@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -49,6 +50,13 @@ def _spawn(job_id: int, db_path: str) -> None:
                      cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
 
 
+def runner_dead(row) -> bool:
+    """True when a queued/running job has no live runner process behind it."""
+    if row["pid"] is None:
+        return datetime.now(timezone.utc) - datetime.fromisoformat(row["started"]) > QUEUED_GRACE
+    return not pid_alive(row["pid"])
+
+
 class JobIn(BaseModel):
     city: str
     mode: str
@@ -89,6 +97,7 @@ def create_app(db_path: str = "data/listings.db", spawn=None) -> FastAPI:
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     db.connect(db_path).close()
     app = FastAPI(title="India Property Scraper")
+    job_lock = threading.Lock()  # check-then-create must be atomic, or two clicks start two runners
     app.mount("/static", StaticFiles(directory=WEB, check_dir=False), name="static")
 
     def conn():
@@ -108,20 +117,25 @@ def create_app(db_path: str = "data/listings.db", spawn=None) -> FastAPI:
     @app.post("/api/jobs")
     def create_job(body: JobIn):
         _validate(body)
-        c = conn()
-        running = db.running_job(c)
-        if running is not None:
-            started = datetime.fromisoformat(running["started"])
-            never_started = running["pid"] is None and datetime.now(timezone.utc) - started > QUEUED_GRACE
-            if never_started or (running["pid"] is not None and not pid_alive(running["pid"])):
-                db.set_job_status(c, running["id"], "failed")  # crashed or never started: don't block forever
-            else:
-                raise HTTPException(409, "a scrape is already running")
         q = SearchQuery(body.city, body.mode, body.property_type, tuple(body.bhk), tuple(body.localities),
                         body.depth, body.refresh)
-        job_id = db.create_job(c, q, body.sites)
-        spawn(job_id, db_path)
-        return {"job_id": job_id}
+        with job_lock:
+            c = conn()
+            running = db.running_job(c)
+            if running is not None and not runner_dead(running):
+                raise HTTPException(409, "a scrape is already running")
+            # an interrupted or failed run of the very same search continues from its saved pages
+            last = running or c.execute("SELECT * FROM jobs ORDER BY id DESC LIMIT 1").fetchone()
+            if (last is not None and last["status"] in ("queued", "running", "failed")
+                    and last["query_json"] == db.query_json(q) and last["sites_json"] == json.dumps(body.sites)):
+                db.requeue_job(c, last["id"])
+                spawn(last["id"], db_path)
+                return {"job_id": last["id"], "resumed": True}
+            if running is not None:
+                db.set_job_status(c, running["id"], "failed")  # crashed or never started: don't block forever
+            job_id = db.create_job(c, q, body.sites)
+            spawn(job_id, db_path)
+            return {"job_id": job_id}
 
     @app.get("/api/jobs/{job_id}")
     def job_status(job_id: int):
@@ -129,6 +143,9 @@ def create_app(db_path: str = "data/listings.db", spawn=None) -> FastAPI:
         row = c.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
         if row is None:
             raise HTTPException(404, "no such job")
+        if row["status"] in ("queued", "running") and runner_dead(row):
+            db.set_job_status(c, job_id, "failed")  # the runner crashed; don't let the page poll forever
+            row = c.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
         sites = {}
         for s in json.loads(row["sites_json"]):
             pages = c.execute("SELECT count(*) FROM job_progress WHERE job_id=? AND site=?", (job_id, s)).fetchone()[0]

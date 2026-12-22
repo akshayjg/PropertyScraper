@@ -50,3 +50,23 @@ def test_purge_old_raw(tmp_path):
     old = time.time() - 15 * 86400
     os.utime(p, (old, old))
     assert purge_old_raw(str(tmp_path), days=14) == 1 and keep.exists()
+
+def test_blocked_robots_fetch_stops_the_site(tmp_path):
+    s = FakeSession([FakeResp(429, "too many")])
+    f = Fetcher("mb", "https://x.com", data_dir=str(tmp_path), sleep=lambda x: None, session=s)
+    with pytest.raises(Blocked):
+        f.get("https://x.com/a")
+    assert s.calls == ["https://x.com/robots.txt"]
+
+def test_robots_server_error_means_disallow_all(tmp_path):
+    from scraper.fetch import RobotsDisallowed
+    s = FakeSession([FakeResp(503, "down")])
+    f = Fetcher("mb", "https://x.com", data_dir=str(tmp_path), sleep=lambda x: None, session=s)
+    with pytest.raises(RobotsDisallowed):
+        f.get("https://x.com/a")
+    assert s.calls == ["https://x.com/robots.txt"]
+
+def test_robots_404_means_allow_all(tmp_path):
+    s = FakeSession([FakeResp(404, "nope"), FakeResp(200, "{}")])
+    f = Fetcher("mb", "https://x.com", data_dir=str(tmp_path), sleep=lambda x: None, session=s)
+    assert f.get("https://x.com/a").status_code == 200

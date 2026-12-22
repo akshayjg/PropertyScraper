@@ -111,3 +111,13 @@ def test_unexpected_error_is_recorded(tmp_path):
     p, c, j = setup(tmp_path, site)
     assert run(j, p, tmp_path, site) == {"fake": "error"}
     assert "network down" in health(c)["last_error"]
+
+def test_robots_disallow_is_reported_as_skipped(tmp_path):
+    from scraper.fetch import RobotsDisallowed
+    site = fake_site([[1]])
+    def disallowed(q, f, start, locality=None):
+        raise RobotsDisallowed("robots: /search"); yield
+    site.iter_pages = disallowed
+    p, c, j = setup(tmp_path, site)
+    assert run(j, p, tmp_path, site) == {"fake": "skipped_robots"}
+    assert health(c)["status"] == "skipped_robots"

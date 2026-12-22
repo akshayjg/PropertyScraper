@@ -301,7 +301,8 @@ async function scrape(ev) {
     if (res.status === 409) throw new Error("A scrape is already running. Wait for it to finish, then try again.");
     if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : "The search wasn't accepted. Check the filters.");
     state.jobId = body.job_id;
-    msg.textContent = "Scraping. Results appear below as pages arrive.";
+    msg.textContent = body.resumed ? "Continuing the interrupted scrape from where it stopped."
+      : "Scraping. Results appear below as pages arrive.";
     stopPolling();
     state.timers.push(setInterval(pollJob, 2000), setInterval(loadListings, 5000));
     pollJob();

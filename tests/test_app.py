@@ -42,7 +42,7 @@ def test_stale_running_job_with_dead_pid_does_not_block(tmp_path):
     j = c.post("/api/jobs", json=BODY).json()["job_id"]
     dead = subprocess.Popen([sys.executable, "-c", "pass"]); dead.wait()
     db.set_job_status(db.connect(p), j, "running", pid=dead.pid)
-    assert c.post("/api/jobs", json=BODY).status_code == 200
+    assert c.post("/api/jobs", json={**BODY, "depth": "standard"}).status_code == 200   # a different search
     assert db.connect(p).execute("select status from jobs where id=?", (j,)).fetchone()[0] == "failed"
 
 def test_rejects_unknown_site_and_unsupported_type(tmp_path):
@@ -83,3 +83,46 @@ def test_health(tmp_path):
     c, p = client(tmp_path, [])
     db.set_health(db.connect(p), "magicbricks", "blocked", error="HTTP 429")
     assert c.get("/api/health").json()[0]["status"] == "blocked"
+
+def _dead_pid():
+    d = subprocess.Popen([sys.executable, "-c", "pass"]); d.wait(); return d.pid
+
+def test_interrupted_job_with_same_search_is_resumed_not_restarted(tmp_path):
+    spawned = []; c, p = client(tmp_path, spawned)
+    j = c.post("/api/jobs", json=BODY).json()["job_id"]
+    conn = db.connect(p)
+    db.set_job_status(conn, j, "running", pid=_dead_pid())
+    db.save_progress(conn, j, "magicbricks", "k", 1, {"groupstart": "30"}, 30)
+    r = c.post("/api/jobs", json=BODY).json()
+    assert r == {"job_id": j, "resumed": True} and spawned == [j, j]
+    row = db.connect(p).execute("select status, pid from jobs where id=?", (j,)).fetchone()
+    assert row["status"] == "queued" and row["pid"] is None
+    assert c.post("/api/jobs", json=BODY).status_code == 409      # the resumed job now blocks
+
+def test_failed_job_with_different_search_starts_fresh(tmp_path):
+    spawned = []; c, p = client(tmp_path, spawned)
+    j = c.post("/api/jobs", json=BODY).json()["job_id"]
+    db.set_job_status(db.connect(p), j, "running", pid=_dead_pid())
+    r = c.post("/api/jobs", json={**BODY, "bhk": [2]}).json()
+    assert r["job_id"] != j and not r.get("resumed")
+
+def test_status_of_dead_runner_becomes_failed(tmp_path):
+    c, p = client(tmp_path, [])
+    j = c.post("/api/jobs", json=BODY).json()["job_id"]
+    db.set_job_status(db.connect(p), j, "running", pid=_dead_pid())
+    assert c.get(f"/api/jobs/{j}").json()["status"] == "failed"
+
+def test_concurrent_posts_start_only_one_job(tmp_path, monkeypatch):
+    import threading
+    spawned = []; c, p = client(tmp_path, spawned)
+    barrier, orig = threading.Barrier(2), db.running_job
+    def slow_running_job(conn):
+        r = orig(conn)
+        try: barrier.wait(timeout=1)          # both requests reach the check together
+        except threading.BrokenBarrierError: pass
+        return r
+    monkeypatch.setattr(db, "running_job", slow_running_job)
+    codes = []
+    ts = [threading.Thread(target=lambda: codes.append(c.post("/api/jobs", json=BODY).status_code)) for _ in range(2)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert sorted(codes) == [200, 409] and len(spawned) == 1

@@ -55,9 +55,13 @@ def upsert_listing(conn, l: Listing, now: str) -> bool:
     return old is None
 
 
+def query_json(query: SearchQuery) -> str:
+    return json.dumps(asdict(query))
+
+
 def create_job(conn, query: SearchQuery, sites: list[str]) -> int:
     cur = conn.execute("INSERT INTO jobs (query_json, sites_json, status, started) VALUES (?,?,?,?)",
-                       (json.dumps(asdict(query)), json.dumps(sites), "queued", _now()))
+                       (query_json(query), json.dumps(sites), "queued", _now()))
     conn.commit()
     return cur.lastrowid
 
@@ -66,6 +70,12 @@ def set_job_status(conn, job_id: int, status: str, pid: int | None = None) -> No
     finished = _now() if status in ("done", "failed") else None
     conn.execute("UPDATE jobs SET status=?, pid=COALESCE(?, pid), finished=? WHERE id=?",
                  (status, pid, finished, job_id))
+    conn.commit()
+
+
+def requeue_job(conn, job_id: int) -> None:
+    """Put an interrupted job back in the queue; its saved progress lets the runner continue."""
+    conn.execute("UPDATE jobs SET status='queued', pid=NULL, started=?, finished=NULL WHERE id=?", (_now(), job_id))
     conn.commit()
 
 

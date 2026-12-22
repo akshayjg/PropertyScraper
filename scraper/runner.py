@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import db
-from scraper.fetch import Blocked, Fetcher, purge_old_raw, save_raw
+from scraper.fetch import Blocked, Fetcher, RobotsDisallowed, purge_old_raw, save_raw
 from scraper.models import SearchQuery
 
 log = logging.getLogger("runner")
@@ -82,6 +82,10 @@ def run_job(job_id: int, db_path: str, *, data_dir="data", fetcher_factory=None,
             try:
                 results[name] = _run_site(mod, query, job_id, conn, lock, fetcher_factory(mod), data_dir)
                 return
+            except RobotsDisallowed as e:
+                results[name] = "skipped_robots"
+                log.warning("%s skipped: %s", name, e.reason)
+                error = e.reason
             except Blocked as e:
                 results[name] = "blocked"
                 log.error("%s stopped: %s", name, e.reason)
