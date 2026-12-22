@@ -2,7 +2,14 @@
 
 A personal tool that collects flats, houses, plots and PG rooms for sale or rent from Indian property websites. It stores them in one local database and shows them on a local web page with photos and a map.
 
-Phase 1 covers **Bengaluru** on **MagicBricks**: flats, builder floors, houses/villas and plots for Buy and Rent, plus PG rooms for Rent. 99acres, Housing.com and NoBroker come next, one at a time.
+Sites so far (Bengaluru):
+
+| Site | Buy | Rent | Notes |
+|---|---|---|---|
+| **MagicBricks** | flats, builder floors, houses/villas, plots | flats, builder floors, houses/villas, PG | JSON search, up to 1,500 per search |
+| **NoBroker** | flats | flats, builder floors, houses/villas, PG | Owner listings only. ~25 per page, one page per area × BHK |
+| Housing.com | — | — | **Blocked** our requests (see `docs/sites/housing.md`), so not scraped |
+| 99acres | — | — | Its robots.txt blocks Anthropic by name. Planned from pages you save yourself. |
 
 The data is for personal research and isn't republished. Scraped data (`data/`) is git-ignored and never committed.
 

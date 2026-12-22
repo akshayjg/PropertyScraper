@@ -14,7 +14,7 @@ from scraper.scrub import scrub_text
 NAME = "nobroker"
 LABEL = "NoBroker"
 BASE_URL = "https://www.nobroker.in"
-SUPPORTS = {"rent": ("flat", "builder_floor", "house_villa", "pg_room"), "buy": ("flat", "house_villa")}
+SUPPORTS = {"rent": ("flat", "builder_floor", "house_villa", "pg_room"), "buy": ("flat",)}  # house sale pages: HTTP 410
 
 # ---- mapping block ----------------------------------------------------------------------------
 URLS = {  # {bhk} is "<n>bhk-" or "" ; {slug} is "koramangala_bangalore" ; {hslug} is "koramangala-bangalore"
@@ -23,7 +23,6 @@ URLS = {  # {bhk} is "<n>bhk-" or "" ; {slug} is "koramangala_bangalore" ; {hslu
     ("rent", "house_villa"): "/{n}-bhk-house-for-rent-in-{hslug}",
     ("rent", "pg_room"): "/pg-in-{slug}",
     ("buy", "flat"): "/{bhk}flats-for-sale-in-{slug}",
-    ("buy", "house_villa"): "/{n}-bhk-house-for-sale-in-{hslug}",
 }
 SEARCHED = "_searched_locality"  # set by iter_pages on each record
 HOUSE_DEFAULT_BHK = (1, 2, 3, 4)  # house pages need a BHK in the URL
