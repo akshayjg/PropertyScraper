@@ -56,3 +56,52 @@ def test_population_wider_than_rows():
     target = [row(99, price_per_sqft=36.0)]
     scored(target, pop + target)
     assert target[0]["deal_pct"] == 10
+
+# ---- duplicates ----
+def grouped(rows):
+    an.add_groups(rows, LOCS)
+    return {r["listing_id"]: r for r in rows}
+
+def test_norm_project():
+    assert an.norm_project(" L&T Raintree Boulevard Apartments ") == an.norm_project("l and t raintree boulevard")
+    assert an.norm_project("Standalone Building") is None and an.norm_project("") is None
+
+def test_same_project_area_price_merge_across_sites():
+    g = grouped([row(1, project_name="Raintree Boulevard", super_area_sqft=1000, price_inr=40000),
+                 row(2, portal="nobroker", project_name="Raintree Boulevard Apartments", super_area_sqft=1020, price_inr=41500)])
+    assert g["1"]["group_id"] == g["2"]["group_id"] and g["1"]["group_size"] == 2
+
+def test_area_outside_3pct_not_merged():
+    g = grouped([row(1, project_name="Raintree", super_area_sqft=1000), row(2, project_name="Raintree", super_area_sqft=1050)])
+    assert g["1"]["group_id"] != g["2"]["group_id"]
+
+def test_price_outside_5pct_not_merged():
+    g = grouped([row(1, project_name="Raintree", price_inr=40000), row(2, project_name="Raintree", price_inr=43000)])
+    assert g["1"]["group_id"] != g["2"]["group_id"]
+
+def test_different_bhk_not_merged():
+    g = grouped([row(1, project_name="Raintree"), row(2, project_name="Raintree", bhk=3)])
+    assert g["1"]["group_id"] != g["2"]["group_id"]
+
+def test_no_project_close_coords_merge():
+    g = grouped([row(1, lat=12.93500, lng=77.62400), row(2, portal="nobroker", lat=12.93560, lng=77.62440)])
+    assert g["1"]["group_id"] == g["2"]["group_id"]
+
+def test_no_project_far_coords_not_merged():
+    g = grouped([row(1, lat=12.935, lng=77.624), row(2, lat=12.940, lng=77.624)])
+    assert g["1"]["group_id"] != g["2"]["group_id"]
+
+def test_shared_locality_centre_point_not_merged():
+    g = grouped([row(i, lat=12.9229, lng=77.6361) for i in range(1, 4)])
+    assert len({r["group_id"] for r in g.values()}) == 3
+
+def test_representative_is_cheapest_and_lists_all_members():
+    g = grouped([row(1, project_name="Raintree", price_inr=41000), row(2, portal="nobroker", project_name="Raintree", price_inr=40000)])
+    rep = g["2"]
+    assert g["1"]["group_id"] == rep["group_id"] == "nobroker/2"
+    assert sorted((m["portal"], m["listing_id"]) for m in rep["group_members"]) == [("magicbricks", "1"), ("nobroker", "2")]
+    assert "group_members" not in g["1"] or g["1"]["group_members"] is None
+
+def test_singletons_have_group_size_1():
+    g = grouped([row(1), row(2, bhk=3)])
+    assert g["1"]["group_size"] == 1 and g["1"]["group_id"] == "magicbricks/1"

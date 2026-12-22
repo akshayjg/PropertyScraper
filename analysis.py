@@ -55,3 +55,88 @@ def add_deal_scores(rows, population, city_localities) -> None:
             r["deal_flag"] = "check_price"
             continue
         r["deal_pct"] = round((median - kv[1]) / median * 100)
+
+
+# ---- duplicate grouping (spec §8.8): when in doubt, don't merge ------------------------------
+AREA_TOL, PRICE_TOL, NEAR_M, CENTRE_POINT_MIN = 0.03, 0.05, 100, 3
+GENERIC_PROJECTS = {"standalonebuilding", "independenthouse", "na", "none", "individual", "notapplicable"}
+PROJECT_NOISE = {"apartment", "apartments", "residency", "residences", "residence", "enclave", "towers", "tower",
+                 "homes", "the", "flats", "society"}
+
+
+def norm_project(name):
+    words = re.sub(r"[^a-z0-9]+", " ", str(name or "").lower().replace("&", " and ")).split()
+    key = "".join(w for w in words if w not in PROJECT_NOISE)
+    return None if not key or key in GENERIC_PROJECTS or "".join(words) in GENERIC_PROJECTS else key
+
+
+def _key(r) -> str:
+    return f"{r['portal']}/{r['listing_id']}"
+
+
+def _area(r):
+    basis = r.get("area_basis")
+    return {"super": r.get("super_area_sqft"), "carpet": r.get("carpet_area_sqft"),
+            "plot": r.get("plot_area_sqft")}.get(basis) if basis else None
+
+
+def _price(r):
+    return r.get("rent_per_bed") if r["property_type"] == "pg_room" else r.get("price_inr")
+
+
+def _close(a, b, tol) -> bool:
+    return bool(a) and bool(b) and abs(a - b) <= tol * max(a, b)
+
+
+def _metres(a, b) -> float:
+    lat1, lng1, lat2, lng2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lng2 - lng1) / 2) ** 2
+    return 6371000 * 2 * math.asin(math.sqrt(h))
+
+
+def _same_flat(a, b, shared_points) -> bool:
+    if a.get("area_basis") != b.get("area_basis") or not _close(_area(a), _area(b), AREA_TOL):
+        return False
+    if not _close(_price(a), _price(b), PRICE_TOL):  # PGs have no area, so they never get this far
+        return False
+    pa, pb = norm_project(a.get("project_name")), norm_project(b.get("project_name"))
+    if pa and pb:
+        return pa == pb
+    pts = [(r.get("lat"), r.get("lng")) for r in (a, b)]
+    if any(None in p for p in pts) or any((round(p[0], 4), round(p[1], 4)) in shared_points for p in pts):
+        return False  # no point, or a locality-centre point shared by many listings
+    return _metres(*pts) <= NEAR_M
+
+
+def add_groups(rows, city_localities) -> None:
+    parent = {_key(r): _key(r) for r in rows}
+
+    def find(k):
+        while parent[k] != k:
+            parent[k] = parent[parent[k]]
+            k = parent[k]
+        return k
+
+    points = defaultdict(int)
+    for r in rows:
+        if r.get("lat") is not None and r.get("lng") is not None:
+            points[(round(r["lat"], 4), round(r["lng"], 4))] += 1
+    shared = {p for p, n in points.items() if n >= CENTRE_POINT_MIN}
+    blocks = defaultdict(list)
+    for r in rows:
+        sub = r.get("sharing") if r["property_type"] == "pg_room" else r.get("bhk")
+        blocks[(r["mode"], r["property_type"], sub, locality_key(r, city_localities))].append(r)
+    for members in blocks.values():
+        for i, a in enumerate(members):
+            for b in members[i + 1:]:
+                if find(_key(a)) != find(_key(b)) and _same_flat(a, b, shared):
+                    parent[find(_key(a))] = find(_key(b))
+    groups = defaultdict(list)
+    for r in rows:
+        groups[find(_key(r))].append(r)
+    for members in groups.values():
+        rep = min(members, key=lambda r: (_price(r) if _price(r) is not None else math.inf, _key(r)))
+        for r in members:
+            r["group_id"], r["group_size"], r["group_members"] = _key(rep), len(members), None
+        rep["group_members"] = [{"portal": r["portal"], "listing_id": r["listing_id"], "url": r["url"],
+                                 "price_inr": r.get("price_inr")} for r in members]
