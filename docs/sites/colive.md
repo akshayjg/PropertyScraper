@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Not feasible with the current `Fetcher` (2026-12-22).** No adapter was built. |
+| Status | **Working (2026-12-22)**, after `Fetcher.post()` was added: same lock, robots check, pacing and block detection as `get()`. |
 | Listings source | The rooms come from a **JSON POST**, `POST /api/Colive/GetPropertySearchDetails`. robots.txt allows it, but `Fetcher` can only send GET requests. A GET to the same URL returns HTTP 405 ("does not support http method 'GET'"). |
 | Bot protection seen | None. Every GET returned HTTP 200 with `curl_cffi` (Chrome). |
 | Would cover | Rent only: PG and co-living beds (`pg_room`). |
@@ -23,3 +23,11 @@
 
 ## Requests used
 About 16 GETs (robots.txt, home, city page, Koramangala page, three JS files, one detail page and the 405 check). There were no blocks.
+
+## Adapter (built 2026-12-22)
+- `scraper/sites/colive.py`. Rent only: `pg_room`. Bengaluru only.
+- Fetches the city page `/pg-in-bangalore/` once per run and reads each area's search path from its links (for example `bangalore/central/pg-in-koramangala`). Then one POST per area returns all of that area's rooms. With no area chosen, it posts `pg-in-bangalore` for the whole city.
+- Sharing: Single and Solo → single, Twin and Couple → double, 3S → triple. `rent_per_bed` is `DiscountedPrice`, or `Price` when there's no discount. `deposit_inr` is `SecurityDeposit`.
+- Page address: `/bangalore/pg-in-<location>/<property-name>/<link>`, using the site's own slug rule, which keeps a trailing `-` when the name ends in a space.
+- **Never read:** `EmailId`, `ContactNumber`. `SimilarProperties` and `TrendingProperties` (other areas) are ignored.
+- Smoke (live): Koramangala 29 rooms and HSR Layout 36 rooms, all with prices. The HSR results include nearby Madivala, as the site groups them. 4 requests, no blocks.

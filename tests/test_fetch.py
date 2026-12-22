@@ -99,3 +99,19 @@ def test_waf_rejection_page_with_404_is_blocked():
 def test_akamai_interactive_challenge_is_blocked():
     body = '<html><body><div id="sec-if-cpt-container"></div>Powered and protected by Akamai<img src="/akam/13/pixel_1"></body></html>'
     assert classify_response(200, body) == "blocked"
+
+class FakePostSession(FakeSession):
+    def post(self, url, **kw): self.calls.append(("POST", url, kw.get("json"))); return self.resps.pop(0)
+
+def test_post_is_paced_robots_checked_and_block_detected(tmp_path):
+    slept = []
+    s = FakePostSession([FakeResp(200, "{}"), FakeResp(200, '{"Data": {}}'), FakeResp(429, "slow")])
+    f = Fetcher("cl", "https://x.com", data_dir=str(tmp_path), sleep=slept.append, session=s,
+                robots_text="User-agent: *\nDisallow: /private\n")
+    f.get("https://x.com/a")
+    assert f.post("https://x.com/api/search", json={"LocationName": "/b"}).text == '{"Data": {}}'
+    assert len(slept) == 1 and s.calls[-1] == ("POST", "https://x.com/api/search", {"LocationName": "/b"})
+    with pytest.raises(Blocked):
+        f.post("https://x.com/private/x", json={})
+    with pytest.raises(Blocked):
+        f.post("https://x.com/api/search", json={})

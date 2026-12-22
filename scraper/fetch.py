@@ -120,13 +120,23 @@ class Fetcher:
             raise RobotsDisallowed(f"robots: {path}")
 
     def get(self, url, *, params=None, headers=None):
+        return self._request("get", url, params=params, headers=headers)
+
+    def post(self, url, *, json=None, headers=None):
+        """For sites whose public pages load listings with a robots-allowed POST; same pacing and block rules as get()."""
+        return self._request("post", url, json=json, headers=headers)
+
+    def _request(self, method, url, *, params=None, headers=None, json=None):
         with self._lock:
             self._check_robots(url, params)
             backoff = 1
             for attempt in range(3):
                 self._wait()
                 try:
-                    resp = self.session.get(url, params=params, headers=headers, timeout=45)
+                    if method == "post":
+                        resp = self.session.post(url, json=json, headers=headers, timeout=45)
+                    else:
+                        resp = self.session.get(url, params=params, headers=headers, timeout=45)
                 except Exception as e:  # network error
                     self._mark()
                     if attempt == 2:

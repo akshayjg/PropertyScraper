@@ -4,9 +4,9 @@ A site covers a city when scraper/cities.py has an entry for it under that city,
 area codes) when its module-level CITY table has the city.
 """
 from scraper.cities import CITIES
-from scraper.sites import commonfloor, magicbricks, nobroker, realestateindia, squareyards
+from scraper.sites import colive, commonfloor, magicbricks, nobroker, realestateindia, squareyards
 
-SITES = {m.NAME: m for m in (magicbricks, nobroker, squareyards, commonfloor, realestateindia)}
+SITES = {m.NAME: m for m in (magicbricks, nobroker, squareyards, commonfloor, realestateindia, colive)}
 
 for _m in SITES.values():
     if not hasattr(_m, "supports_city"):
