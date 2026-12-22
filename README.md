@@ -2,14 +2,28 @@
 
 A personal tool that collects flats, houses, plots and PG rooms for sale or rent from Indian property websites. It stores them in one local database and shows them on a local web page with photos and a map.
 
-Sites so far (Bengaluru):
+**Cities:** Bengaluru, Pune, Hyderabad, Chennai, Mumbai. A site that doesn't cover the chosen city is greyed out.
 
-| Site | Buy | Rent | Notes |
-|---|---|---|---|
-| **MagicBricks** | flats, builder floors, houses/villas, plots | flats, builder floors, houses/villas, PG | JSON search, up to 1,500 per search |
-| **NoBroker** | flats | flats, builder floors, houses/villas, PG | Owner listings only. ~25 per page, one page per area × BHK |
-| Housing.com | — | — | **Blocked** our requests (see `docs/sites/housing.md`), so not scraped |
-| 99acres | — | — | Its robots.txt blocks Anthropic by name. Planned from pages you save yourself. |
+| Site | Buy | Rent | Cities | Notes |
+|---|---|---|---|---|
+| **MagicBricks** | flats, builder floors, houses/villas, plots | flats, builder floors, houses/villas, PG | all 5 | JSON search, 1,500 per search. "Everything" splits by area. |
+| **NoBroker** | flats | flats, builder floors, houses/villas, PG | all 5 | Owner listings. ~25 per page, one page per area × BHK. "Everything" adds sub-areas. |
+| **Square Yards** | flats, builder floors, houses/villas, plots | flats, builder floors, houses/villas, PG | all 5 | HTML, 25 per page with paging |
+| **CommonFloor** | flats, builder floors, houses/villas, plots | flats, builder floors, houses/villas | Bengaluru | Lots of sale listings, few rentals |
+| **RealEstateIndia** | flats, houses/villas | flats, houses/villas, PG | Bengaluru | 20 per page. Many cards say "Call for price". |
+| **Colive** | — | co-living rooms (PG) | Bengaluru | Managed rooms, all of an area in one go |
+
+Not scraped, with the reason in `docs/sites/`:
+
+| Site | Why not |
+|---|---|
+| Housing.com | Blocked us |
+| Makaan | Now redirects to Housing.com, which challenges us |
+| IBAPI bank auctions | Its firewall rejected the first request |
+| Nestaway | Listings only through an API that robots.txt disallows |
+| 99acres, Zolo, Settl, eAuctionsIndia | Their robots.txt blocks Anthropic's bots by name. They can be built from pages you save yourself. |
+| IndiaProperty | robots.txt disallows everything |
+| Sulekha, OLX, Quikr | Refused the connection |
 
 The data is for personal research and isn't republished. Scraped data (`data/`) is git-ignored and never committed.
 
@@ -62,6 +76,43 @@ It needs at least 5 similar listings. The badge shows how far below the median a
 The same flat is often posted by several brokers, or on several sites. Listings count as one flat when the mode, type and BHK match, the area is within 3% and the price within 5%, **and** either the project name matches or (with no project name) they're within 100 m of each other. **Hide duplicates** (on by default) shows the cheapest one. The detail panel lists the others with links.
 
 The rules lean towards **not** merging. One known limit: in a new project or a plot layout, two different units with the same size and price can't be told apart, so they're shown as one.
+
+### Shortlist and notes
+Click the star on a card to shortlist it, and tick **Starred only** to see just those. In the detail panel you can set a status (to visit, visited, contacted, rejected) and keep notes.
+
+### Rental yield, days on market and paperwork
+- **Flats and houses for sale** show an estimated rent and gross yield. These come from rentals of the same type and BHK in the same area, at least 3 of them. Scrape both Buy and Rent for an area to get them. **Highest rental yield** sorts by it.
+- **Listings online 60+ days** get an "on market" badge. They're often negotiable, and **Longest on market** sorts by it.
+- **The detail panel picks up hints from the listing text:** A, B or E-khata, OC or no OC, and Cauvery water or borewell.
+
+### Commute and metro
+- **Drive time:** set your office on the **Saved & alerts** tab, and each card shows the drive time to it (OpenStreetMap routing, no traffic). **Shortest commute** sorts by it.
+- **Metro:** cards show the nearest metro station within 3 km. The station list comes from OpenStreetMap once per city and is kept in `data/metro_<city>.json`.
+- **Approximate pins:** dashed, hollow map pins mean the site only gave the area's centre, not the building. Overlapping pins are grouped into a number.
+
+### RERA (Karnataka)
+For a project in Bengaluru you're buying into, the detail panel has **Check on RERA**. It looks the project up on rera.karnataka.gov.in: registration number, promoter, status and promised completion. Each lookup downloads a few MB, so it only runs when you ask, and results are saved.
+
+### Saved searches and alerts
+1. Set up a search and press **Save search**.
+2. On **Saved & alerts**, choose how often it runs: every day, every week, or off. Saved searches run on their own **while the app is open**, one at a time, using Quick refresh (newest listings first).
+3. After each run you get a message with **new listings, price drops and good deals** (15%+ below the area), within your budget and areas.
+
+To get messages, fill in one or both channels on the same tab and press **Send a test alert**:
+- **Telegram:** message @BotFather on Telegram, send `/newbot`, and copy the token. Then send your new bot any message, open `https://api.telegram.org/bot<token>/getUpdates`, and copy `chat.id`.
+- **Email:** your SMTP server, port, username and password. For Gmail that's `smtp.gmail.com`, port 465, and an *app password*.
+
+Settings, including tokens and passwords, are stored only in your local `data/listings.db`.
+
+### Outside services the app talks to
+Apart from the property sites, the app contacts these free services, only when you use the matching feature:
+
+| Service | Used for | What it sends |
+|---|---|---|
+| OpenStreetMap Nominatim | Finding your office | The address you type |
+| OpenStreetMap Overpass | Metro station list | A box around the city |
+| OSRM | Drive times | Your office point and listing points |
+| Telegram / your SMTP server | Alerts | The alert text |
 
 ### Without the web page
 
