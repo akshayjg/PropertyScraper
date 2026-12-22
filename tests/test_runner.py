@@ -150,3 +150,20 @@ def test_resumed_job_counts_all_listings_of_the_job(tmp_path):
     run(j, p, tmp_path, site)
     run(j, p, tmp_path, fake_site([[1], [2], [3]]))
     assert health(c)["last_count"] == 3
+
+def test_site_default_localities_used_when_none_chosen(tmp_path):
+    site = fake_site([[1]])
+    site.default_localities = lambda q: ("Koramangala", "HSR Layout") if q.depth == "everything" else ()
+    p, c, j = setup(tmp_path, site, depth="everything")
+    run(j, p, tmp_path, site)
+    assert sorted(loc for _, loc in site.calls) == ["HSR Layout", "Koramangala"]
+    site2 = fake_site([[1]]); site2.default_localities = site.default_localities
+    p2, c2, j2 = setup(tmp_path / "x" if (tmp_path / "x").mkdir() is None else tmp_path, site2)
+    run(j2, p2, tmp_path, site2)
+    assert [loc for _, loc in site2.calls] == [None]
+
+def test_site_not_configured_for_city_is_skipped(tmp_path):
+    site = fake_site([[1]])
+    site.supports_city = lambda city: False
+    p, c, j = setup(tmp_path, site)
+    assert run(j, p, tmp_path, site) == {"fake": "skipped_unsupported"} and site.calls == []

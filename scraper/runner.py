@@ -24,7 +24,8 @@ def _now() -> str:
 
 def _run_site(mod, query, job_id, conn, lock, fetcher, data_dir) -> str:
     warned = False
-    for locality in query.localities or (None,):
+    defaults = getattr(mod, "default_localities", lambda q: ())(query)  # e.g. split a capped city-wide search
+    for locality in query.localities or tuple(defaults) or (None,):
         key = mod.search_key(query, locality)
         with lock:
             prev = db.last_progress(conn, job_id, mod.NAME, key)
@@ -80,7 +81,8 @@ def run_job(job_id: int, db_path: str, *, data_dir="data", fetcher_factory=None,
 
     def worker(name):
         mod = sites_registry[name]
-        if query.property_type not in mod.SUPPORTS.get(query.mode, ()):
+        if (query.property_type not in mod.SUPPORTS.get(query.mode, ())
+                or not getattr(mod, "supports_city", lambda c: True)(query.city)):
             results[name] = "skipped_unsupported"
         else:
             try:

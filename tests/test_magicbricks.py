@@ -124,3 +124,7 @@ def test_missing_page_count_falls_back_to_result_count():
     body["editAdditionalDataBean"]["resultCount"] = 75          # 75 / 30 per page -> 3 pages
     pages = list(mb.iter_pages(SearchQuery("bengaluru", "rent", "flat"), FakeFetcher(body), None))
     assert [n for n, _ in pages] == [1, 2, 3]
+
+def test_everything_without_localities_splits_by_city_areas():
+    assert mb.default_localities(SearchQuery("bengaluru", "rent", "flat", depth="everything"))[0] == "Koramangala"
+    assert mb.default_localities(SearchQuery("bengaluru", "rent", "flat", depth="standard")) == ()

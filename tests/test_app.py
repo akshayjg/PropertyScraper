@@ -243,3 +243,11 @@ def test_metro_route_reports_unreachable_service(tmp_path):
     c, p, _ = client2(tmp_path, geo_get=down)
     r = c.get("/api/metro", params={"city": "bengaluru"})
     assert r.status_code == 502 and "metro" in r.json()["detail"].lower()
+
+def test_meta_lists_sites_per_city_and_rejects_unsupported_city_site(tmp_path, monkeypatch):
+    c, p, _ = client2(tmp_path)
+    m = c.get("/api/meta").json()
+    assert "magicbricks" in m["cities"]["bengaluru"]["sites"]
+    from scraper.sites import SITES
+    monkeypatch.setattr(SITES["magicbricks"], "supports_city", lambda city: False)
+    assert c.post("/api/jobs", json=BODY).status_code == 422

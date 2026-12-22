@@ -16,3 +16,9 @@ def test_nobroker_registered():
     nb = SITES["nobroker"]
     assert nb.SUPPORTS["rent"] == ("flat", "builder_floor", "house_villa", "pg_room")
     assert nb.SUPPORTS["buy"] == ("flat",) and CITIES["bengaluru"]["nobroker"]["city_slug"] == "bangalore"
+
+def test_every_site_supports_bengaluru_and_reports_unknown_city():
+    for name, mod in SITES.items():
+        assert mod.supports_city("bengaluru"), name
+        assert not mod.supports_city("atlantis"), name
+    assert "realestateindia" in SITES and "squareyards" in SITES and "commonfloor" in SITES

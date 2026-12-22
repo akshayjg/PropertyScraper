@@ -111,6 +111,11 @@ def build_params(query: SearchQuery, locality, page_no: int, cursor) -> dict:
     return p
 
 
+def default_localities(query: SearchQuery):
+    """'Everything' with no areas would hit the 1,500-result cap city-wide, so search area by area instead."""
+    return tuple(CITIES[query.city]["localities"]) if query.depth == "everything" else ()
+
+
 def search_key(query: SearchQuery, locality) -> str:
     return query.key() + "|" + (locality or "")
 

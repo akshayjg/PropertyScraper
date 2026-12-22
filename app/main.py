@@ -93,6 +93,8 @@ def _validate(j: JobIn) -> None:
         bad("refresh must be full or quick")
     if not j.sites or any(s not in SITES for s in j.sites):
         bad("choose at least one known site")
+    if not any(SITES[s].supports_city(j.city) for s in j.sites):
+        bad(f"none of the chosen sites cover {CITIES[j.city]['label']}")
     if not any(j.property_type in SITES[s].SUPPORTS.get(j.mode, ()) for s in j.sites):
         bad(f"none of the chosen sites list {j.property_type} for {j.mode}")
 
@@ -143,7 +145,8 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
 
     @app.get("/api/meta")
     def meta():
-        return {"cities": {k: {"label": v["label"], "center": v["center"], "localities": v["localities"]}
+        return {"cities": {k: {"label": v["label"], "center": v["center"], "localities": v["localities"],
+                               "sites": [m.NAME for m in SITES.values() if m.supports_city(k)]}
                            for k, v in CITIES.items()},
                 "sites": [{"name": m.NAME, "label": m.LABEL, "supports": m.SUPPORTS} for m in SITES.values()],
                 "property_types": PROPERTY_TYPES, "depths": DEPTH_PAGES}
