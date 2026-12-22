@@ -64,3 +64,24 @@ def test_health(tmp_path):
     db.set_health(c, "magicbricks", "ok", count=30, now="t2")
     row = c.execute("select * from site_health").fetchone()
     assert row["status"] == "ok" and row["last_count"] == 30 and row["last_run"] == "t2"
+
+def test_connect_adds_missing_listing_columns_to_old_database(tmp_path):
+    import sqlite3
+    p = str(tmp_path / "old.db")
+    old = sqlite3.connect(p)
+    old.execute("CREATE TABLE listings (portal, listing_id, url, mode, city, property_type, first_seen, last_seen, PRIMARY KEY (portal, listing_id))")
+    old.execute("INSERT INTO listings VALUES ('mb','1','u','rent','bengaluru','flat','t','t')")
+    old.commit(); old.close()
+    c = db.connect(p)
+    cols = {r[1] for r in c.execute("PRAGMA table_info(listings)")}
+    assert set(db.LISTING_COLS) <= cols
+    db.upsert_listing(c, L(portal="mb", listing_id="1", geo_approx=True), "t2")
+    assert db.query_listings(c, city="bengaluru", mode="rent")[0]["geo_approx"] == 1
+
+def test_query_listings_returns_previous_price(tmp_path):
+    c = db.connect(str(tmp_path / "t.db"))
+    db.upsert_listing(c, L(price_inr=40000), "2026-12-01")
+    db.upsert_listing(c, L(price_inr=38000), "2026-12-05")
+    db.upsert_listing(c, L(listing_id="2", price_inr=10000), "2026-12-05")
+    rows = {r["listing_id"]: r for r in db.query_listings(c, city="bengaluru", mode="rent")}
+    assert rows["1"]["prev_price"] == 40000 and rows["2"]["prev_price"] is None

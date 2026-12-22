@@ -110,3 +110,8 @@ def test_unknown_locality_redirect_is_empty_not_a_warning():
 def test_generic_society_name_is_not_a_project():
     rec = dict(nb.extract(html("rent_flight"))[0][0], society="standalone building")
     assert nb.parse(rec, RENT).project_name is None
+
+def test_inaccurate_location_marked_approximate():
+    rec = dict(nb.extract(html("rent_flight"))[0][0], accurateLocation=False)
+    assert nb.parse(rec, RENT).geo_approx is True
+    assert nb.parse(dict(rec, accurateLocation=True), RENT).geo_approx is False

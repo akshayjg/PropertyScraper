@@ -89,7 +89,8 @@ def test_search_key_differs_per_locality():
 def test_zero_coordinates_fall_back_to_locality_point_or_none():
     rec = dict(load("rent_koramangala_p1.json")["resultList"][0], pmtLat=0.0, pmtLong=0.0, ltcoordGeo="12.92,77.63")
     l = mb.parse(rec, Q)
-    assert (l.lat, l.lng) == (12.92, 77.63)
+    assert (l.lat, l.lng) == (12.92, 77.63) and l.geo_approx is True
+    assert mb.parse(dict(rec, pmtLat=12.93, pmtLong=77.62), Q).geo_approx is False
     rec.pop("ltcoordGeo")
     l = mb.parse(rec, Q)
     assert l.lat is None and l.lng is None
@@ -116,3 +117,10 @@ def test_plot_area_comes_from_land_area_fields():
     assert l.plot_area_sqft == 2800 and round(l.price_per_sqft) == 17857
     rec.update(la="300", landAreaUnitD="Sq-yrd")
     assert mb.parse(rec, SearchQuery("bengaluru", "buy", "plot")).plot_area_sqft == 2700
+
+def test_missing_page_count_falls_back_to_result_count():
+    body = load("rent_koramangala_p1.json")
+    body["editAdditionalDataBean"].pop("pageCount", None)
+    body["editAdditionalDataBean"]["resultCount"] = 75          # 75 / 30 per page -> 3 pages
+    pages = list(mb.iter_pages(SearchQuery("bengaluru", "rent", "flat"), FakeFetcher(body), None))
+    assert [n for n, _ in pages] == [1, 2, 3]

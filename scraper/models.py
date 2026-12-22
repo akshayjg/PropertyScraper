@@ -46,6 +46,7 @@ class Listing:
     listed_by_type: str | None = None  # 'owner' | 'agent' | 'builder'
     lat: float | None = None
     lng: float | None = None
+    geo_approx: bool | None = None  # True when the point is the locality's centre, not the building
     image_url: str | None = None
     description: str | None = None
     commercial_subtype: str | None = None

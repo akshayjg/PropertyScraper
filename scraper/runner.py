@@ -23,7 +23,7 @@ def _now() -> str:
 
 
 def _run_site(mod, query, job_id, conn, lock, fetcher, data_dir) -> str:
-    seen, warned = set(), False  # distinct listings, so promoted repeats don't double the count
+    warned = False
     for locality in query.localities or (None,):
         key = mod.search_key(query, locality)
         with lock:
@@ -42,7 +42,7 @@ def _run_site(mod, query, job_id, conn, lock, fetcher, data_dir) -> str:
                     continue
                 with lock:
                     new += db.upsert_listing(conn, listing, _now())
-                seen.add(listing.listing_id)
+                    db.mark_seen(conn, job_id, mod.NAME, listing.listing_id)  # distinct, and survives resumes
                 parsed += 1
             with lock:
                 db.save_progress(conn, job_id, mod.NAME, key, page_no, page.cursor, parsed)
@@ -52,12 +52,16 @@ def _run_site(mod, query, job_id, conn, lock, fetcher, data_dir) -> str:
                 log.warning("%s page %s: 0 listings parsed, site reports %s - layout change or soft block?",
                             mod.NAME, page_no, page.total)
                 save_raw(data_dir, mod.NAME, "zero_results", page.raw)
+                with lock:  # a deliberate stop is final: a resume must not page past it
+                    db.save_progress(conn, job_id, mod.NAME, key, page_no, None, parsed)
                 break
             if query.refresh == "quick" and parsed and new == 0:
-                break  # newest-first and everything here is already known
-    status = "zero_results" if warned and not seen else "ok"
+                with lock:  # newest-first and everything here is already known
+                    db.save_progress(conn, job_id, mod.NAME, key, page_no, None, parsed)
+                break
+    status = "zero_results" if warned else "ok"  # one broken area is worth reporting even if others worked
     with lock:
-        db.set_health(conn, mod.NAME, status, count=len(seen))
+        db.set_health(conn, mod.NAME, status, count=db.seen_count(conn, job_id, mod.NAME))
     return status
 
 

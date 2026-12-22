@@ -121,3 +121,32 @@ def test_robots_disallow_is_reported_as_skipped(tmp_path):
     p, c, j = setup(tmp_path, site)
     assert run(j, p, tmp_path, site) == {"fake": "skipped_robots"}
     assert health(c)["status"] == "skipped_robots"
+
+def test_one_broken_locality_is_reported(tmp_path):
+    site = fake_site([[1]])
+    orig = site.iter_pages
+    def iter_pages(q, f, start, locality=None):
+        if locality == "HSR Layout":
+            yield 1, Page(records=["bad"], total=5, cursor=None, raw="{}")
+            return
+        yield from orig(q, f, start, locality)
+    site.iter_pages = iter_pages
+    p, c, j = setup(tmp_path, site, localities=("Koramangala", "HSR Layout"))
+    assert run(j, p, tmp_path, site) == {"fake": "zero_results"}
+
+def test_quick_refresh_stop_is_final_on_resume(tmp_path):
+    site = fake_site([[1, 2], [3], [4]])
+    p, c, j = setup(tmp_path, site)
+    run(j, p, tmp_path, site)
+    j2 = db.create_job(c, SearchQuery("bengaluru", "rent", "flat", refresh="quick"), ["fake"])
+    run(j2, p, tmp_path, fake_site([[1, 2], [3], [4]]))      # page 1 all known -> stops
+    site3 = fake_site([[1, 2], [3], [4]])
+    run(j2, p, tmp_path, site3)                               # resuming the same job fetches nothing more
+    assert site3.calls == []
+
+def test_resumed_job_counts_all_listings_of_the_job(tmp_path):
+    site = fake_site([[1], [2], [3]], block_after=1)
+    p, c, j = setup(tmp_path, site)
+    run(j, p, tmp_path, site)
+    run(j, p, tmp_path, fake_site([[1], [2], [3]]))
+    assert health(c)["last_count"] == 3

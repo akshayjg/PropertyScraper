@@ -73,7 +73,12 @@ class Fetcher:
                  robots_text=None):
         self.site, self.base_url, self.data_dir, self.delay, self.sleep = site, base_url.rstrip("/"), data_dir, delay, sleep
         self._lock = threading.Lock()
-        self._last = None
+        # last request time per site is kept on disk, so a job started right after another is still paced
+        self._stamp = Path(data_dir) / "state" / f"last_request_{site}.txt"
+        try:
+            self._last = float(self._stamp.read_text())
+        except (OSError, ValueError):
+            self._last = None
         if session is None:
             from curl_cffi import requests
             session = requests.Session(impersonate="chrome")
@@ -83,15 +88,23 @@ class Fetcher:
 
     def _wait(self):
         if self._last is not None:
-            gap = random.uniform(*self.delay) - (time.monotonic() - self._last)
+            gap = random.uniform(*self.delay) - (time.time() - self._last)
             if gap > 0:
                 self.sleep(gap)
+
+    def _mark(self):
+        self._last = time.time()
+        try:
+            self._stamp.parent.mkdir(parents=True, exist_ok=True)
+            self._stamp.write_text(repr(self._last))
+        except OSError:
+            pass
 
     def _check_robots(self, url, params):
         if self._robots is None:
             self._wait()
             r = self.session.get(self.base_url + "/robots.txt", timeout=30)
-            self._last = time.monotonic()
+            self._mark()
             kind = classify_response(r.status_code, r.text)
             if kind != "ok":  # blocked before we even asked for a listing
                 save_raw(self.data_dir, self.site, f"robots_{kind}", r.text)
@@ -115,12 +128,12 @@ class Fetcher:
                 try:
                     resp = self.session.get(url, params=params, headers=headers, timeout=45)
                 except Exception as e:  # network error
-                    self._last = time.monotonic()
+                    self._mark()
                     if attempt == 2:
                         raise RuntimeError(f"{self.site}: network error {e}") from e
                     self.sleep(self.delay[1] * backoff); backoff *= 2
                     continue
-                self._last = time.monotonic()
+                self._mark()
                 kind = classify_response(resp.status_code, resp.text)
                 if kind != "ok":
                     save_raw(self.data_dir, self.site, kind, resp.text)

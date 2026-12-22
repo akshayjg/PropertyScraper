@@ -77,3 +77,17 @@ def test_block_pages_with_other_status_codes_are_blocked():
     assert classify_response(451, "") == "blocked"
     assert classify_response(200, "<h1>Request Blocked</h1> Our security system detected suspicious activity") == "blocked"
     assert classify_response(404, "not found") == "ok"
+
+def test_first_request_waits_for_previous_job_to_same_site(tmp_path):
+    a = Fetcher("mb", "https://x.com", data_dir=str(tmp_path), sleep=lambda s: None,
+                session=FakeSession([FakeResp(200, "{}")]), robots_text="")
+    a.get("https://x.com/a")
+    slept = []
+    b = Fetcher("mb", "https://x.com", data_dir=str(tmp_path), sleep=slept.append,
+                session=FakeSession([FakeResp(200, "{}")]), robots_text="")
+    b.get("https://x.com/b")                     # a new job right after: must still be paced
+    assert len(slept) == 1 and slept[0] > 2.5
+    other = Fetcher("nb", "https://y.com", data_dir=str(tmp_path), sleep=slept.append,
+                    session=FakeSession([FakeResp(200, "{}")]), robots_text="")
+    other.get("https://y.com/a")                 # a different site isn't delayed
+    assert len(slept) == 1

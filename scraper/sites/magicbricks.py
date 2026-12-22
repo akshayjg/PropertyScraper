@@ -27,6 +27,7 @@ CODE_TO_TYPE = {"10002": "flat", "10021": "flat", "10022": "flat", "10020": "fla
                 "10003": "builder_floor", "10001": "house_villa", "10017": "house_villa", "10000": "plot"}
 SORT = {"full": "premiumRecent", "quick": "postRecency"}
 CURSOR_KEYS = ("groupstart", "offset", "maxOffset")
+PAGE_SIZE = 30
 
 
 def BHK_CODE(n: int) -> str:
@@ -125,7 +126,7 @@ def iter_pages(query: SearchQuery, fetcher, start, locality=None):
         data = json.loads(resp.text)
         ad = data.get("editAdditionalDataBean") or {}
         records = data.get("resultList") or []
-        page_count = _int(ad.get("pageCount")) or 0
+        page_count = _int(ad.get("pageCount")) or -(-(_int(ad.get("resultCount")) or 0) // PAGE_SIZE)
         last = not records or page_no >= page_count or (limit is not None and page_no >= limit)
         cursor = None if last else {"page": page_no, **{k: ad.get(k) for k in CURSOR_KEYS}}
         yield page_no, Page(records=records, total=_int(ad.get("resultCount")), cursor=cursor, raw=resp.text)
@@ -149,9 +150,11 @@ def parse(rec, query: SearchQuery) -> Listing:
         setattr(l, f, _int(rec.get(k)))
     for f, k in FLOAT_FIELDS.items():
         setattr(l, f, _float(rec.get(k)) or None)  # the site sends 0.0 for "unknown"
+    l.geo_approx = False if l.lat is not None and l.lng is not None else None
     if l.lat is None or l.lng is None:  # fall back to the locality's point
         lat, _, lng = str(rec.get(LOCALITY_POINT) or "").partition(",")
         l.lat, l.lng = (_float(lat) or None), (_float(lng) or None)
+        l.geo_approx = True if l.lat is not None and l.lng is not None else None
         if l.lat is None or l.lng is None:
             l.lat = l.lng = None
     if query.mode == "rent":

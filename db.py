@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE TABLE IF NOT EXISTS job_progress (
   job_id, site, search_key, page, cursor_json, count, done,
   PRIMARY KEY (job_id, site, search_key, page));
+CREATE TABLE IF NOT EXISTS job_seen (job_id, site, listing_id, PRIMARY KEY (job_id, site, listing_id));
 CREATE TABLE IF NOT EXISTS site_health (site PRIMARY KEY, last_run, last_count, status, last_error);
 """
 
@@ -33,6 +34,11 @@ def connect(path: str) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
+    have = {r[1] for r in conn.execute("PRAGMA table_info(listings)")}
+    for col in LISTING_COLS:  # databases from older versions get new Listing fields added
+        if col not in have:
+            conn.execute(f"ALTER TABLE listings ADD COLUMN {col}")
+    conn.commit()
     return conn
 
 
@@ -95,6 +101,14 @@ def last_progress(conn, job_id, site, search_key):
     return None if r is None else (r["page"], json.loads(r["cursor_json"]))
 
 
+def mark_seen(conn, job_id, site, listing_id) -> None:
+    conn.execute("INSERT OR IGNORE INTO job_seen VALUES (?,?,?)", (job_id, site, listing_id))
+
+
+def seen_count(conn, job_id, site) -> int:
+    return conn.execute("SELECT count(*) FROM job_seen WHERE job_id=? AND site=?", (job_id, site)).fetchone()[0]
+
+
 def set_health(conn, site, status, count=None, error=None, now=None) -> None:
     conn.execute("INSERT OR REPLACE INTO site_health VALUES (?,?,?,?,?)", (site, now or _now(), count, status, error))
     conn.commit()
@@ -124,7 +138,9 @@ def query_listings(conn, *, city, mode, property_type=None, bhk=(), localities=(
     if sites:
         where.append(f"portal IN ({','.join('?' * len(sites))})"); args += list(sites)
     sql = (f"SELECT l.*, (SELECT count(*) FROM price_history p WHERE p.portal=l.portal AND p.listing_id=l.listing_id)"
-           f" AS price_history_count FROM listings l WHERE {' AND '.join(where)} ORDER BY last_seen DESC LIMIT ?")
+           f" AS price_history_count, (SELECT p.price_inr FROM price_history p WHERE p.portal=l.portal AND"
+           f" p.listing_id=l.listing_id ORDER BY p.seen_at DESC, p.rowid DESC LIMIT 1 OFFSET 1) AS prev_price"
+           f" FROM listings l WHERE {' AND '.join(where)} ORDER BY last_seen DESC LIMIT ?")
     return [_row(r) for r in conn.execute(sql, args + [limit])]
 
 
