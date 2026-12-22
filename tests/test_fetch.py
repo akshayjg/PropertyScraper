@@ -91,3 +91,7 @@ def test_first_request_waits_for_previous_job_to_same_site(tmp_path):
                     session=FakeSession([FakeResp(200, "{}")]), robots_text="")
     other.get("https://y.com/a")                 # a different site isn't delayed
     assert len(slept) == 1
+
+def test_waf_rejection_page_with_404_is_blocked():
+    body = "<html><head><title>Request Rejected</title></head><body>The requested URL was rejected. Please consult with your administrator.<br><br>Your support ID is: 123</body></html>"
+    assert classify_response(404, body) == "blocked"

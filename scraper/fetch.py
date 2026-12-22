@@ -14,7 +14,7 @@ from scraper.scrub import scrub_json, scrub_text
 log = logging.getLogger(__name__)
 
 BLOCK_STATUSES = (401, 403, 406, 429, 451)
-BLOCK_PAGE_MARKERS = ("Request Blocked", "detected suspicious activity")  # specific: a listing text must not trip these
+BLOCK_PAGE_MARKERS = ("Request Blocked", "detected suspicious activity", "The requested URL was rejected")  # specific: a listing text must not trip these
 CAPTCHA_MARKERS = ("g-recaptcha", "h-captcha", "cf-turnstile", "captcha-delivery", "px-captcha",
                    "/cdn-cgi/challenge-platform")
 SILENT_CHALLENGE_MARKERS = ("Just a moment...", "_abck", "Checking your browser")
