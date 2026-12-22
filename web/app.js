@@ -87,8 +87,10 @@ function supports(site, mode, type) { return (site.supports[mode] || []).include
 function refreshAvailability() {
   const mode = $("input[name=mode]:checked").value;
   const typeSel = $("#type");
-  const checkedSites = state.meta.sites.filter((s) => $(`#site-${s.name}`).checked);
-  const pool = checkedSites.length ? checkedSites : state.meta.sites;
+  const citySites = state.meta.cities[$("#city").value].sites;
+  const inCity = state.meta.sites.filter((s) => citySites.includes(s.name));
+  const checkedSites = inCity.filter((s) => $(`#site-${s.name}`).checked);
+  const pool = checkedSites.length ? checkedSites : inCity;
   [...typeSel.options].forEach((o) => { o.disabled = !pool.some((s) => supports(s, mode, o.value)); });
   if (typeSel.selectedOptions[0]?.disabled) {
     const first = [...typeSel.options].find((o) => !o.disabled);
@@ -96,9 +98,11 @@ function refreshAvailability() {
   }
   state.meta.sites.forEach((s) => {
     const box = $(`#site-${s.name}`);
-    const ok = supports(s, mode, typeSel.value);
+    const here = citySites.includes(s.name);
+    const ok = here && supports(s, mode, typeSel.value);
     box.disabled = !ok;
-    box.closest("label").title = ok ? "" : `${s.label} doesn't list ${TYPE_LABELS[typeSel.value].toLowerCase()} for ${mode}`;
+    box.closest("label").title = !here ? `${s.label} isn't set up for ${state.meta.cities[$("#city").value].label} yet`
+      : ok ? "" : `${s.label} doesn't list ${TYPE_LABELS[typeSel.value].toLowerCase()} for ${mode}`;
   });
   const noBhk = NO_BHK_TYPES.has(typeSel.value);
   $("#bhk-group").disabled = noBhk;

@@ -22,3 +22,11 @@ def test_every_site_supports_bengaluru_and_reports_unknown_city():
         assert mod.supports_city("bengaluru"), name
         assert not mod.supports_city("atlantis"), name
     assert "realestateindia" in SITES and "squareyards" in SITES and "commonfloor" in SITES
+
+def test_more_cities_configured():
+    for key, mb_code in (("pune", "4378"), ("hyderabad", "2060"), ("chennai", "5196"), ("mumbai", "4320")):
+        c = CITIES[key]
+        assert len(c["localities"]) >= 20 and len(set(c["localities"])) == len(c["localities"]), key
+        assert c["magicbricks"]["city"] == mb_code and len(c["center"]) == 2
+        assert SITES["magicbricks"].supports_city(key) and SITES["nobroker"].supports_city(key)
+        assert not SITES["commonfloor"].supports_city(key)
