@@ -1,0 +1,6 @@
+.venv/
+data/
+*.db
+*.csv
+__pycache__/
+.pytest_cache/
