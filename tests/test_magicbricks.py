@@ -100,3 +100,11 @@ def test_area_units_converted_to_sqft_and_unknown_unit_is_none():
     rec["coverAreaUnitD"] = "Marla"
     l = mb.parse(rec, SearchQuery("bengaluru", "buy", "plot"))
     assert l.plot_area_sqft is None
+
+def test_image_falls_back_to_other_photo_fields():
+    rec = dict(load("rent_koramangala_p1.json")["resultList"][0], image="", propertyImageNew="",
+               wapImgUrl1="https://img.staticmb.com/x.jpg")
+    assert mb.parse(rec, Q).image_url == "https://img.staticmb.com/x.jpg"
+    rec["wapImgUrl1"] = None
+    rec["allImgPath"] = ["https://img.staticmb.com/y.jpg"]
+    assert mb.parse(rec, Q).image_url == "https://img.staticmb.com/y.jpg"

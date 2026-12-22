@@ -37,8 +37,9 @@ FIELDS = {  # Listing field <- MagicBricks key (allow-list; nothing else is read
     "title": "propertyTitle", "project_name": "prjname", "builder": "devName",
     "locality": "lmtDName", "floor": "floorNo", "facing": "facingD", "age": "acD",
     "possession_status": "possStatusD", "furnishing": "furnishedD", "posted_date": "postDateT",
-    "tenant_preference": "tenantsPreference", "image_url": "image",
+    "tenant_preference": "tenantsPreference",
 }
+IMAGE_KEYS = ("image", "propertyImageNew", "wapImgUrl1", "allImgPath")  # first photo found wins
 INT_FIELDS = {"bhk": "bedroomD", "price_inr": "price", "total_floors": "floors", "maintenance_inr": "maintenanceCharges"}
 FLOAT_FIELDS = {"lat": "pmtLat", "lng": "pmtLong"}
 LOCALITY_POINT = "ltcoordGeo"  # "lat,lng" of the locality, used when the listing has no point
@@ -167,6 +168,12 @@ def parse(rec, query: SearchQuery) -> Listing:
     l.amenities = [p.split("|")[1] for p in rec.get("psmAmenDesc") or []
                    if p.count("|") >= 1 and p.split("|")[1] and "_" not in p.split("|")[1]]
     l.description = scrub_text(_str(rec.get("seoDesc")))
+    for k in IMAGE_KEYS:
+        v = rec.get(k)
+        v = v[0] if isinstance(v, list) and v else v
+        if isinstance(v, str) and v.startswith("http"):
+            l.image_url = v
+            break
     return l
 
 

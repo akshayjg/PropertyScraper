@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Property Scraper</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,650&family=Inter:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="top">
+    <h1 class="brand">Property Scraper</h1>
+    <nav class="tabs" role="tablist" aria-label="Views">
+      <button role="tab" id="tab-results" aria-selected="true" aria-controls="view-results">Results</button>
+      <button role="tab" id="tab-health" aria-selected="false" aria-controls="view-health">Site health</button>
+    </nav>
+  </header>
+
+  <form id="search" class="search" autocomplete="off">
+    <div class="row">
+      <label class="field">
+        <span>City</span>
+        <select id="city"></select>
+      </label>
+
+      <fieldset class="segmented" aria-label="Buy or rent">
+        <label><input type="radio" name="mode" value="buy" checked><span>Buy</span></label>
+        <label><input type="radio" name="mode" value="rent"><span>Rent</span></label>
+      </fieldset>
+
+      <label class="field">
+        <span>Type</span>
+        <select id="type"></select>
+      </label>
+
+      <fieldset class="chips" id="bhk-group" aria-label="Bedrooms">
+        <legend>BHK</legend>
+        <label><input type="checkbox" name="bhk" value="1"><span>1</span></label>
+        <label><input type="checkbox" name="bhk" value="2"><span>2</span></label>
+        <label><input type="checkbox" name="bhk" value="3"><span>3</span></label>
+        <label><input type="checkbox" name="bhk" value="4"><span>4</span></label>
+        <label><input type="checkbox" name="bhk" value="5"><span>5+</span></label>
+      </fieldset>
+
+      <details class="field picker" id="loc-picker">
+        <summary><span class="picker-label">Areas</span><span id="loc-summary">All areas</span></summary>
+        <div class="picker-body">
+          <label class="sr-only" for="loc-filter">Filter areas</label>
+          <input id="loc-filter" type="search" placeholder="Type to filter areas">
+          <div id="loc-list" class="picker-list"></div>
+          <button type="button" class="link" id="loc-clear">Clear areas</button>
+        </div>
+      </details>
+
+      <div class="budget">
+        <label class="field">
+          <span>Min ₹</span>
+          <input id="budget-min" type="number" min="0" step="1000" inputmode="numeric" placeholder="Any">
+          <small id="budget-min-hint" aria-live="polite"></small>
+        </label>
+        <label class="field">
+          <span>Max ₹</span>
+          <input id="budget-max" type="number" min="0" step="1000" inputmode="numeric" placeholder="Any">
+          <small id="budget-max-hint" aria-live="polite"></small>
+        </label>
+      </div>
+    </div>
+
+    <div class="row row-second">
+      <fieldset class="sites" id="sites" aria-label="Sites to scrape">
+        <legend>Sites</legend>
+      </fieldset>
+
+      <fieldset class="segmented depth" aria-label="How deep to scrape">
+        <legend>Depth</legend>
+        <label title="3 pages per site, about 15 seconds"><input type="radio" name="depth" value="quick"><span>Quick look</span></label>
+        <label title="50 pages per site, about 5 minutes"><input type="radio" name="depth" value="standard" checked><span>Standard</span></label>
+        <label title="No page limit. Wide searches can take hours."><input type="radio" name="depth" value="everything"><span>Everything</span></label>
+      </fieldset>
+      <p class="depth-hint" id="depth-hint">About 5 minutes per site</p>
+
+      <button type="submit" class="primary" id="scrape-btn">Scrape</button>
+    </div>
+    <p class="form-msg" id="form-msg" role="status" aria-live="polite"></p>
+  </form>
+
+  <section id="progress" class="progress" aria-live="polite" hidden></section>
+
+  <main id="view-results" role="tabpanel" aria-labelledby="tab-results" class="results">
+    <div class="list-col">
+      <div class="list-bar">
+        <p id="count" class="count">Loading…</p>
+        <label class="sort">
+          <span>Sort</span>
+          <select id="sort">
+            <option value="recent">Newest seen</option>
+            <option value="price-asc">Price: low to high</option>
+            <option value="price-desc">Price: high to low</option>
+            <option value="psf-asc">₹ per sq ft: low to high</option>
+            <option value="drop">Price drops first</option>
+          </select>
+        </label>
+        <a id="csv" class="link" href="#" download>Export CSV</a>
+      </div>
+      <div id="cards" class="cards"></div>
+    </div>
+    <div class="map-col">
+      <div id="map" class="map" aria-label="Map of listings"></div>
+    </div>
+    <aside id="detail" class="detail" aria-labelledby="detail-title" tabindex="-1" hidden></aside>
+  </main>
+
+  <section id="view-health" role="tabpanel" aria-labelledby="tab-health" class="health" hidden>
+    <h2>Site health</h2>
+    <p class="muted">The latest status of each site. A site that blocks us is stopped and left alone.</p>
+    <table>
+      <thead><tr><th scope="col">Site</th><th scope="col">Status</th><th scope="col">Listings last run</th><th scope="col">Last run</th><th scope="col">Last error</th></tr></thead>
+      <tbody id="health-rows"></tbody>
+    </table>
+  </section>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
