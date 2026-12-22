@@ -1,0 +1,121 @@
+"""The only way adapters touch the network: pacing, one session per site, robots, block detection, raw dumps."""
+import json
+import logging
+import random
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlencode, urlsplit
+
+from scraper.robots import RobotsRules
+from scraper.scrub import scrub_json, scrub_text
+
+log = logging.getLogger(__name__)
+
+CAPTCHA_MARKERS = ("g-recaptcha", "h-captcha", "cf-turnstile", "captcha-delivery", "px-captcha",
+                   "/cdn-cgi/challenge-platform")
+SILENT_CHALLENGE_MARKERS = ("Just a moment...", "_abck", "Checking your browser")
+
+
+class Blocked(Exception):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def classify_response(status: int, body: str) -> str:
+    if status in (403, 429):
+        return "blocked"
+    if any(m in body for m in CAPTCHA_MARKERS):
+        return "blocked"
+    if status in (200, 503) and any(m in body for m in SILENT_CHALLENGE_MARKERS):
+        return "challenge"
+    return "ok"
+
+
+def save_raw(data_dir, site, label, content) -> Path:
+    d = Path(data_dir) / "raw" / site
+    d.mkdir(parents=True, exist_ok=True)
+    if isinstance(content, str):
+        try:
+            content = json.loads(content)
+        except ValueError:
+            pass
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+    if isinstance(content, (dict, list)):
+        p = d / f"{stamp}_{label}.json"
+        p.write_text(json.dumps(scrub_json(content), ensure_ascii=False), encoding="utf-8")
+    else:
+        p = d / f"{stamp}_{label}.html"
+        p.write_text(scrub_text(str(content)), encoding="utf-8")
+    return p
+
+
+def purge_old_raw(data_dir, days=14) -> int:
+    root, cutoff, n = Path(data_dir) / "raw", time.time() - days * 86400, 0
+    if root.exists():
+        for f in root.rglob("*"):
+            if f.is_file() and f.stat().st_mtime < cutoff:
+                f.unlink()
+                n += 1
+    return n
+
+
+class Fetcher:
+    def __init__(self, site, base_url, *, data_dir="data", delay=(3.0, 8.0), sleep=time.sleep, session=None,
+                 robots_text=None):
+        self.site, self.base_url, self.data_dir, self.delay, self.sleep = site, base_url.rstrip("/"), data_dir, delay, sleep
+        self._lock = threading.Lock()
+        self._last = None
+        if session is None:
+            from curl_cffi import requests
+            session = requests.Session(impersonate="chrome")
+            session.headers.update({"Accept-Language": "en-IN,en;q=0.9"})
+        self.session = session
+        self._robots = RobotsRules.parse(robots_text) if robots_text is not None else None
+
+    def _wait(self):
+        if self._last is not None:
+            gap = random.uniform(*self.delay) - (time.monotonic() - self._last)
+            if gap > 0:
+                self.sleep(gap)
+
+    def _check_robots(self, url, params):
+        if self._robots is None:
+            self._wait()
+            r = self.session.get(self.base_url + "/robots.txt", timeout=30)
+            self._last = time.monotonic()
+            self._robots = RobotsRules.parse(r.text if r.status_code == 200 else "")
+        parts = urlsplit(url)
+        query = "&".join(x for x in (parts.query, urlencode(params or {})) if x)
+        path = parts.path + ("?" + query if query else "")
+        if not self._robots.allowed(path):
+            raise Blocked(f"robots: {path}")
+
+    def get(self, url, *, params=None, headers=None):
+        with self._lock:
+            self._check_robots(url, params)
+            backoff = 1
+            for attempt in range(3):
+                self._wait()
+                try:
+                    resp = self.session.get(url, params=params, headers=headers, timeout=45)
+                except Exception as e:  # network error
+                    self._last = time.monotonic()
+                    if attempt == 2:
+                        raise RuntimeError(f"{self.site}: network error {e}") from e
+                    self.sleep(self.delay[1] * backoff); backoff *= 2
+                    continue
+                self._last = time.monotonic()
+                kind = classify_response(resp.status_code, resp.text)
+                if kind != "ok":
+                    save_raw(self.data_dir, self.site, kind, resp.text)
+                    # shortcut: no stealth-browser fallback yet (spec §6); add it with the first site that needs it
+                    raise Blocked("challenge" if kind == "challenge" else f"HTTP {resp.status_code} / captcha")
+                if resp.status_code >= 500:
+                    if attempt == 2:
+                        raise RuntimeError(f"{self.site}: HTTP {resp.status_code}")
+                    self.sleep(self.delay[1] * backoff); backoff *= 2
+                    continue
+                return resp
