@@ -5,10 +5,12 @@ const TYPE_LABELS = {
   plot: "Plot / land", pg_room: "PG / room", commercial: "Commercial",
 };
 const NO_BHK_TYPES = new Set(["plot", "pg_room", "commercial"]);
-const DEPTH_HINTS = { quick: "About 15 seconds per site", standard: "About 5 minutes per site",
+const PHOTO_PAGES = " Square Yards and RealEstateIndia take longer the first time: they open each new listing for its photos.";
+const DEPTH_HINTS = { quick: "About 15 seconds per site." + PHOTO_PAGES, standard: "About 5 minutes per site." + PHOTO_PAGES,
   everything: "No limit. Wide searches can take hours." };
 const HEALTH_LABELS = { ok: "OK", zero_results: "Zero results", blocked: "Blocked", error: "Error",
   skipped_unsupported: "Not offered", running: "Running", queued: "Starting", done: "Done", failed: "Failed" };
+const ICON_PREV = '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M9 2 4 7l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const ICON_CLOSE = '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
 const ICON_OUT = '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M8 2h4v4M12 2L6.5 7.5M10.5 8.5V12h-8.5V3.5H6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
@@ -49,7 +51,9 @@ function shortDate(iso) {
 function key(l) { return `${l.portal}/${l.listing_id}`; }
 function siteLabel(name) { return state.meta.sites.find((s) => s.name === name)?.label ?? name; }
 const NOT_A_PHOTO = /\/static\/img\/|notxt|no[-_]?image|default[-_]?(img|image|photo)|apt_map_images/i;  // stand-ins, map tiles
-function goodImage(u) { return u && /^https?:\/\//.test(u) && !NOT_A_PHOTO.test(u) ? u : null; }
+function goodImage(u) { return u && /^(https?:\/\/|\/photos\/)/.test(u) && !NOT_A_PHOTO.test(u) ? u : null; }
+// cards: the downloaded copy when there is one (sharp, and it stays after the listing goes), else the site's thumbnail
+function cardImage(l) { return goodImage(l.photos?.[0]?.startsWith("/photos/") ? l.photos[0] : l.image_url); }
 function safeUrl(u) { return /^https?:\/\//i.test(String(u || "")) ? u : "#"; }
 function priceDropped(l) { return l.prev_price != null && l.price_inr != null && l.price_inr < l.prev_price; }
 function minutes(k) { const m = state.commute[k]; return m == null ? null : m; }
@@ -220,7 +224,7 @@ function renderListings() {
     const per = f.mode === "rent" ? "<small>/mo</small>" : "";
     const showNew = rows.filter(isNew).length < rows.length / 2;  // a badge on every card carries no information
     $("#cards").innerHTML = rows.map((l) => {
-      const img = goodImage(l.image_url);
+      const img = cardImage(l);
       const badges = [l.deal_pct >= 10 && `<span class="badge deal">${l.deal_pct}% below area</span>`,
         l.deal_flag === "check_price" && '<span class="badge check">Check price</span>',
         priceDropped(l) && '<span class="badge drop">Price dropped</span>',
@@ -319,6 +323,40 @@ async function select(k, { scroll = false, open = true } = {}) {
   if (open) await openDetail(k);
 }
 
+/* ---------- detail photo gallery: a scroll-snap strip, so swipe, trackpad and arrow keys all work ---------- */
+function galleryHtml(pics) {
+  if (!pics.length) return "";
+  const many = pics.length > 1;
+  return `<div class="gallery" role="group" aria-label="Photos">
+    <div class="gallery-track"${many ? ' tabindex="0" aria-label="Photos: use the arrow keys to move"' : ""}>${pics.map((u, i) =>
+      `<img src="${esc(u)}" alt="Photo ${i + 1} of ${pics.length}" ${i ? 'loading="lazy" ' : ""}referrerpolicy="no-referrer">`).join("")}</div>
+    ${many ? `<button type="button" class="gallery-nav prev" aria-label="Previous photo">${ICON_PREV}</button>
+    <button type="button" class="gallery-nav next" aria-label="Next photo">${ICON_PREV}</button>
+    <span class="gallery-count" aria-live="polite">1 / ${pics.length}</span>` : ""}</div>`;
+}
+
+function wireGallery(root) {
+  const track = root.querySelector(".gallery-track");
+  if (!track) return;
+  const count = root.querySelector(".gallery-count");
+  const at = () => Math.round(track.scrollLeft / track.clientWidth);
+  const total = () => track.querySelectorAll("img").length;
+  const prev = root.querySelector(".gallery-nav.prev"), next = root.querySelector(".gallery-nav.next");
+  const show = () => {
+    if (count) count.textContent = `${at() + 1} / ${total()}`;
+    if (prev) { prev.hidden = at() === 0; next.hidden = at() >= total() - 1; }
+  };
+  const go = (step) => track.scrollTo({ left: (at() + step) * track.clientWidth,
+    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  prev?.addEventListener("click", () => go(-1));
+  next?.addEventListener("click", () => go(1));
+  track.addEventListener("scroll", show, { passive: true });
+  show();
+  track.querySelectorAll("img").forEach((img) => img.addEventListener("error", () => {
+    if (total() > 1) { img.remove(); show(); } else root.querySelector(".gallery")?.remove();
+  }));
+}
+
 async function openDetail(k) {
   const [portal, id] = k.split(/\/(.*)/s);
   const panel = $("#detail");
@@ -352,12 +390,12 @@ async function openDetail(k) {
     ["Location", d.geo_approx ? "Approximate (area centre)" : null],
   ].filter(([, v]) => v != null && v !== "");
   const STATUSES = ["", "to visit", "visited", "contacted", "rejected"];
-  const img = goodImage(d.image_url);
+  const pics = [...new Set((d.photos?.length ? d.photos : [d.image_url]).map(goodImage).filter(Boolean))];
   panel.innerHTML = `
     <div class="detail-head"><h2 id="detail-title">${esc(d.title || factsLine(d) || "Listing")}</h2>
       <button type="button" class="close" id="detail-close" aria-label="Close details">${ICON_CLOSE}</button></div>
     <div class="price">${rupees(d.price_inr)}${d.price_inr != null ? per : ""}</div>
-    ${img ? `<img src="${esc(img)}" alt="" referrerpolicy="no-referrer">` : ""}
+    ${galleryHtml(pics)}
     ${d.paperwork?.length ? `<div class="chips-row">${d.paperwork.map((f) => `<span class="tag ${/^(A khata|E-khata|OC|Cauvery water)$/.test(f) ? "good" : "warn"}">${esc(f)}</span>`).join("")}</div>` : ""}
     <dl>${rows.map(([k2, v]) => `<dt>${esc(k2)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
     <h3>Shortlist</h3>
@@ -383,6 +421,7 @@ async function openDetail(k) {
   panel.hidden = false;
   panel.focus();
   $("#detail-close").addEventListener("click", closeDetail);
+  wireGallery(panel);
   $("#detail-star").addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     const on = btn.getAttribute("aria-pressed") !== "true";

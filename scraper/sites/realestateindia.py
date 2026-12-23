@@ -37,7 +37,8 @@ SEARCHED = "_searched_locality"  # set by iter_pages on each record
 SEL = {"card": "div.prop-clasified.ps-list", "title": ".head-title-left h2 a",
        "project": ".head-title-left p a[href*='/projects/']", "facts": "div.clasified-text-left li",
        "key": ".area-top", "value": ".area-btm", "desc": "span._data_show", "chips": "ul.chip-list li",
-       "image": ".prop-class-img img", "posted": ".post-date", "listed_by": ".cal_user_info_name > span"}
+       "image": ".prop-class-img img", "posted": ".post-date", "listed_by": ".cal_user_info_name > span",
+       "gallery": 'a[data-fancybox="PropertyModalGallery"]'}  # listing page: full-size photo links
 # Never read: the rest of .prop-agent-details (advertiser name, logo, profile link), .releted-prop-btm,
 # onclick handlers (advertiser ids), "View Phone No." links.
 TOTAL = re.compile(r"Showing\s+([\d,]+)\s+Results")
@@ -193,7 +194,7 @@ def parse(rec, query: SearchQuery) -> Listing:
                 listed_by_type=LISTED_BY.get((_text(card, SEL["listed_by"]) or "").lower()),
                 posted_date=datetime.strptime(posted.group(1), "%d %b, %Y").date().isoformat() if posted else None,
                 amenities=[t for t in (_str(n.text()) for n in card.css(SEL["chips"])) if t],
-                image_url=img if img and img.startswith("http") else None,
+                image_url=img if img and img.startswith("http") else None, image_urls=None,
                 description=scrub_text(_str(desc.text().replace("View all details", ""))) if desc else None,
                 scraped_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
     price = _price(facts.get("Price")) or _url_price(url)
@@ -215,3 +216,10 @@ def parse(rec, query: SearchQuery) -> Listing:
     area = l.plot_area_sqft if l.area_basis == "plot" else (l.super_area_sqft or l.carpet_area_sqft)
     l.price_per_sqft = round(price / area, 1) if price and area else None
     return l
+
+
+def detail_photos(listing: Listing, fetcher) -> list[str]:
+    """The full-size links of the listing page's photo gallery."""
+    tree = LexborHTMLParser(fetcher.get(listing.url).text)
+    urls = [n.attributes.get("href") or "" for n in tree.css(SEL["gallery"])]
+    return list(dict.fromkeys(u for u in urls if u.startswith("https://")))

@@ -19,6 +19,7 @@ NAME = "commonfloor"
 PERSON_SELECTORS = (".infownertext",)  # page parts with agent/owner names: dropped from saved debug pages
 LABEL = "CommonFloor"
 BASE_URL = "https://www.commonfloor.com"
+PHOTO_SIZE = "655x525"  # the size its listing pages show
 SUPPORTS = {"buy": ("flat", "builder_floor", "house_villa", "plot"), "rent": ("flat", "builder_floor", "house_villa")}
 
 # Area slugs end in CommonFloor's region code (`-r<code>`), read from its zone pages on 2026-12-22.
@@ -148,6 +149,8 @@ def parse(rec: str, query: SearchQuery) -> Listing:
     img = tree.css_first(SEL["image"])
     src = (img.attributes.get("src") or "") if img else ""
     l.image_url = src if src.startswith("http") and "no-image" not in src else None
+    if l.image_url and "apt_map_images" not in l.image_url:  # those are map tiles, not photos
+        l.image_urls = [re.sub(r"/c/\d+x\d+/", f"/c/{PHOTO_SIZE}/", l.image_url)]
     about = tree.css_first(SEL["about"])
     if about is not None:
         for n in about.css(SEL["read_more"]):

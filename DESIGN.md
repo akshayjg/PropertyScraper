@@ -247,7 +247,7 @@ Photo first, text below, no container.
 - **Tiles:** OpenStreetMap tiles under `grayscale(1) contrast(.78) brightness(1.12)`, so the pins stay the only colour on the map. OSM is used because it labels Indian cities correctly.
 
 ### Detail drawer
-A 520px white sheet slides in from the right (32px over 320ms). It has a sticky header with the title and a round Mist close button, a full-bleed 3:2 photo, a 26px price, a two-column definition list between hairlines, a price-history list, paperwork tags (green for clean, amber to check), a status select and a notes box, and the coral Open listing button.
+A 520px white sheet slides in from the right (32px over 320ms). It has a sticky header with the title and a round Mist close button, a 26px price, a full-bleed 3:2 photo gallery (a scroll-snap strip; round white previous and next buttons and a white "3 / 12" pill sit on the photo, with the Rest shadow, and the arrows hide at either end), a two-column definition list between hairlines, a price-history list, paperwork tags (green for clean, amber to check), a status select and a notes box, and the coral Open listing button.
 
 ### Inputs / Fields
 - **Style:** 40px tall, 8px radius, Firm Hairline border, white fill, 12px side padding. Labels are 12px/600 muted and sit above the field. Hints are 12px muted.

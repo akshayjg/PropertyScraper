@@ -46,3 +46,6 @@ Disallowed: `/apartments-for-sale?search_intent*`, `/apartments-for-rent?search_
 
 ## What broke
 - Nothing yet.
+
+## Photos
+The listing page has the same single photo as the card (no gallery in its HTML). The image server resizes on request: `/c/200x200/` in the card URL becomes `/c/655x525/`, the size the listing page uses. `apt_map_images` are map tiles, not photos, and are skipped. On 2026-12-23 `teja12.kuikr.com` reset every TLS connection from this machine (curl_cffi Chrome/Safari/Firefox, Python ssl), so photos aren't saved; the gallery shows the site's link instead.

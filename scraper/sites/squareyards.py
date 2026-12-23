@@ -34,7 +34,9 @@ EMPTY_STATUSES = (404, 410)  # unknown area slug or type: "nothing here", not a 
 SEL = {"card": "div.list-view-box > article.listing-card", "no_results": ".search-no-result",
        "facts": "div.favorite-btn", "title": "h2.heading", "project": "span.project-name", "map": "small.map-cta",
        "area": ".avail-area", "area_unit": ".unit-label", "area_kind": "dt small", "food": ".food-available",
-       "attr": "dl.listing-attributes div.attribute-item", "count": ".total-property", "next": 'link[rel="next"]'}
+       "attr": "dl.listing-attributes div.attribute-item", "count": ".total-property", "next": 'link[rel="next"]',
+       # listing page: the listing's own photos, then its project's (exteriors, amenities, plans); not reviews
+       "gallery": 'img.load-gallery[maintab="Listing"], img.load-gallery[maintab="Project"]'}
 FACT_ATTRS = {"url": "data-url", "price": "data-price", "ptype": "data-propertytype", "unittype": "data-unittype",
               "user_type": "data-user-type", "image": "data-image",
               "locality": "data-locality"}  # allow-list on the card's facts tag; nothing else on it is read
@@ -134,7 +136,7 @@ def parse(rec, query: SearchQuery) -> Listing:
                 facing=_str(re.sub(r"\s*Facing$", "", facts.get("Facing") or "")),
                 deposit_inr=_int(facts.get("Security Deposit")),
                 listed_by_type=LISTED_BY.get(str(rec.get("user_type") or "").strip().lower()),
-                image_url=image if image and image.startswith("http") else None,
+                image_url=image if image and image.startswith("http") else None, image_urls=None,
                 scraped_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
     fl = re.match(r"(\S+)(?:\s+of\s+(\d+))?", facts.get("Floor") or "")
     if fl:
@@ -195,3 +197,10 @@ def iter_pages(query: SearchQuery, fetcher, start, locality=None):
         if nxt is None:
             return
         i, p, n = nxt["url"], nxt["page"], n + 1
+
+
+def detail_photos(listing: Listing, fetcher) -> list[str]:
+    """Every photo on the listing's own page, at full size (the ?aio=... suffix only crops)."""
+    tree = LexborHTMLParser(fetcher.get(listing.url).text)
+    urls = [(n.attributes.get("src") or n.attributes.get("data-src") or "").split("?")[0] for n in tree.css(SEL["gallery"])]
+    return list(dict.fromkeys(u for u in urls if u.startswith("https://")))

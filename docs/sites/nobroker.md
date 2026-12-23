@@ -48,3 +48,6 @@ Gaps between requests were 5–8 s. There were no blocks, and no phone numbers w
 
 ## What broke
 - 2026-12-22: house-for-sale and plot URLs return HTTP 410, so neither is supported.
+
+## Photos
+Each record has `photos[].imagesMap` with `thumbnail`, `medium`, `large` and `original` file names. The file is at `https://assets.nobroker.in/images/<first part of the name, before _>/<name>`; `original` is taken (about 0.3–0.5 MB). `assets.nobroker.in` is a cloud storage bucket: its robots.txt answers 403 AccessDenied (the file doesn't exist), which RFC 9309 reads as no rules.

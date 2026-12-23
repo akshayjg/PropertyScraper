@@ -48,3 +48,6 @@ All parsed listings had a price and a locality. No phone numbers or names were s
 
 ## What broke
 - 2026-12-22: first version counted the "Similar Properties near X" cards as results. Fixed by reading only `.list-view-box > article.listing-card`.
+
+## Photos
+The search card has one photo (`data-image`). The listing page has the gallery: `img.load-gallery`, where `maintab="Listing"` is the listing's own photos and `maintab="Project"` the project's (exteriors, amenities, floor plans). Other `maintab` values are locality and user-review photos and are skipped. `src` ends in `?aio=w-760;h-438;crop;`; without it the original comes back. One listing-page request per new listing. Image server `img.squareyards.com` (robots.txt allows).

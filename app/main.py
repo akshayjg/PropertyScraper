@@ -21,6 +21,7 @@ import alerts
 import analysis
 import db
 import geo
+from scraper import photos
 from scraper.cities import CITIES
 from scraper.models import DEPTH_PAGES, PROPERTY_TYPES, SearchQuery
 from scraper.sites import SITES
@@ -120,7 +121,8 @@ class SavedSearchIn(BaseModel):
     schedule: str = "daily"
 
 
-def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, geo_get=None, rera_lookup=None) -> FastAPI:
+def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, geo_get=None, rera_lookup=None,
+               photo_downloads=False) -> FastAPI:
     spawn = spawn or _spawn
     data_dir = Path(db_path).parent
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -140,6 +142,10 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
         stop = threading.Event()
         if scheduler:  # saved searches run on their schedule while the app is open
             threading.Thread(target=_scheduler_loop, args=(stop,), daemon=True, name="scheduler").start()
+        if photo_downloads:  # one downloader per site, so each image server sees one request at a time
+            for name in SITES:
+                threading.Thread(target=photos.download_loop, args=(db_path, str(data_dir), name, stop),
+                                 daemon=True, name=f"photos-{name}").start()
         yield
         stop.set()
 
@@ -149,6 +155,13 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
     analysed_cache = {}  # (city, mode) -> (data stamp, rows by key)
     job_lock = threading.Lock()  # check-then-create must be atomic, or two clicks start two runners
     app.mount("/static", StaticFiles(directory=WEB, check_dir=False), name="static")
+    app.mount("/photos", StaticFiles(directory=data_dir / "photos", check_dir=False), name="photos")
+
+    def _with_photos(r):
+        """photos: downloaded copies when there are any, else the sites' own full-size links."""
+        files = r.get("photo_files") or []
+        base = "/" + photos.folder("", r["portal"], r["listing_id"]).as_posix()
+        return {**r, "photos": [f"{base}/{f}" for f in files] if files else (r.get("image_urls") or [])}
 
     def conn():
         return db.connect(db_path)
@@ -244,8 +257,8 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
 
     def _with_analysis(c, rows, city, mode):
         known = _analysed(c, city, mode)
-        return [{**known.get(f"{r['portal']}/{r['listing_id']}", r), **{k: r[k] for k in ("starred", "status", "note")}}
-                for r in rows]
+        return [_with_photos({**known.get(f"{r['portal']}/{r['listing_id']}", r),
+                              **{k: r[k] for k in ("starred", "status", "note", "photo_files")}}) for r in rows]
 
     @app.get("/api/listings")
     def listings(city: str, mode: str, property_type: str | None = None, bhk: list[int] = Query(None),
@@ -270,6 +283,7 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
         w.writeheader()
         for r in rows:
             w.writerow({k: _cell(v) for k, v in {**r, "amenities": "; ".join(r["amenities"]),
+                                                 "image_urls": " ".join(r.get("image_urls") or []),
                                                  "paperwork": "; ".join(r.get("paperwork") or [])}.items()})
         return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",  # BOM so Excel shows ₹
                         headers={"Content-Disposition": "attachment; filename=listings.csv"})
@@ -285,6 +299,8 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
         group = [m for m in known.values() if m.get("group_id") == row.get("group_id")]
         duplicates = [{k: m.get(k) for k in ("portal", "listing_id", "url", "price_inr")} for m in group
                       if (m["portal"], m["listing_id"]) != (portal, listing_id)]
+        ph = c.execute("SELECT files_json FROM photos WHERE portal=? AND listing_id=?", (portal, listing_id)).fetchone()
+        row = _with_photos({**row, "photo_files": json.loads(ph[0]) if ph else []})
         return {**row, "duplicates": duplicates, "price_history": db.price_history_for(c, portal, listing_id)}
 
     @app.get("/api/health")
@@ -462,4 +478,4 @@ def create_app(db_path: str = "data/listings.db", spawn=None, scheduler=False, g
     return app
 
 
-app = create_app(scheduler=True)
+app = create_app(scheduler=True, photo_downloads=True)

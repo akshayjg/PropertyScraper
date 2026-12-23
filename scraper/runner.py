@@ -23,8 +23,31 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _add_detail_photos(mod, listing, fetcher, conn, lock, may_fetch) -> bool:
+    """For sites whose photos are only on the listing's own page: one extra request, once per listing.
+    Returns False when robots.txt forbids those pages, so the site stops asking (stored photos are still kept)."""
+    with lock:
+        known = db.stored_image_urls(conn, mod.NAME, listing.listing_id)
+    if known is not None:
+        listing.image_urls = known
+        return may_fetch
+    if not may_fetch:
+        return False
+    try:
+        listing.image_urls = mod.detail_photos(listing, fetcher)
+    except RobotsDisallowed as e:
+        log.warning("%s: listing pages not allowed (%s), no photo galleries", mod.NAME, e.reason)
+        return False
+    except Blocked:
+        raise  # a block on a listing page is a block: stop the site
+    except Exception as e:  # stays None, so the next scrape tries again
+        log.warning("%s %s: photos not read (%s)", mod.NAME, listing.listing_id, e)
+    return True
+
+
 def _run_site(mod, query, job_id, conn, lock, fetcher, data_dir) -> str:
     warned = False
+    photo_pages = True  # turned off for the run if robots.txt forbids listing pages
     defaults = getattr(mod, "default_localities", lambda q: ())(query)  # e.g. split a capped city-wide search
     for locality in query.localities or tuple(defaults) or (None,):
         key = mod.search_key(query, locality)
@@ -43,6 +66,8 @@ def _run_site(mod, query, job_id, conn, lock, fetcher, data_dir) -> str:
                     log.warning("%s page %s: parse failed (%s)", mod.NAME, page_no, e)
                     save_raw(data_dir, mod.NAME, f"parse_fail_p{page_no}", rec, getattr(mod, "PERSON_SELECTORS", ()))
                     continue
+                if listing.image_urls is None and hasattr(mod, "detail_photos"):
+                    photo_pages = _add_detail_photos(mod, listing, fetcher, conn, lock, photo_pages)
                 with lock:
                     new += db.upsert_listing(conn, listing, _now())
                     db.mark_seen(conn, job_id, mod.NAME, listing.listing_id)  # distinct, and survives resumes

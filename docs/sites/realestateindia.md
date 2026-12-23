@@ -42,3 +42,6 @@ There were no parse failures. The live run happened before the URL-price fallbac
 
 ## What broke
 - 2026-12-22: nothing yet.
+
+## Photos
+The search card has one small photo (`prop_images/wh2/...`). The listing page's gallery is `a[data-fancybox="PropertyModalGallery"]`, whose `href` is the full-size file (`prop_images/<id>/<listing>_<n>.jpg`, no `whN` size folder). One listing-page request per new listing.

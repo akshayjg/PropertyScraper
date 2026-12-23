@@ -64,3 +64,6 @@ Gaps between requests were 4–8 s. There were no blocks, challenges or zero-res
 - 2026-12-22: plot area was empty because plots use `la` and `landAreaUnitD`, not `coveredArea`. Fixed.
 - 2026-12-22: 29 of 32 PG cards load their photo lazily (`data-src`). Fixed by reading `data-src` as a fallback.
 - 2026-12-22: the scrubber's link pattern swallowed closing quotes in HTML attributes, which broke saved card HTML. Fixed by stopping the URL match at quotes and brackets.
+
+## Photos
+`allImgPath` lists every photo at 1080×470 (`Photo_h470_w1080`); the card's `image` is 462×310. They're often the project's photos rather than the flat's. `img.staticmb.com` sends AVIF to a Chrome client. Never read `imgUrl` or `taImg`: those are the advertiser's profile photo.

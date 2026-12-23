@@ -14,6 +14,7 @@ from scraper.scrub import scrub_text
 NAME = "nobroker"
 LABEL = "NoBroker"
 BASE_URL = "https://www.nobroker.in"
+PHOTO_BASE = "https://assets.nobroker.in/images"
 SUPPORTS = {"rent": ("flat", "builder_floor", "house_villa", "pg_room"), "buy": ("flat",)}  # house sale pages: HTTP 410
 
 # ---- mapping block ----------------------------------------------------------------------------
@@ -88,6 +89,17 @@ def _locality(rec, query: SearchQuery, searched):
     return own or _str(rec.get("nbLocality"))
 
 
+def _photos(rec) -> list[str]:
+    """photos[].imagesMap.original, e.g. "8a9f..._26390_585031_original.jpg" -> assets.nobroker.in/images/8a9f.../<file>."""
+    out = []
+    for p in rec.get("photos") or []:
+        m = (p or {}).get("imagesMap") or {}
+        f = m.get("original") or m.get("large")
+        if isinstance(f, str) and re.fullmatch(r"[\w.-]+", f):
+            out.append(f"{PHOTO_BASE}/{f.split('_')[0]}/{f}")
+    return out
+
+
 def parse(rec, query: SearchQuery) -> Listing:
     searched_locality = rec.get(SEARCHED) or (query.localities[0] if len(query.localities) == 1 else None)
     ptype = "pg_room" if query.property_type == "pg_room" else BUILDING_TYPE.get(
@@ -101,7 +113,7 @@ def parse(rec, query: SearchQuery) -> Listing:
                 sub_locality=_str(rec.get("nbLocality")), lat=_float(rec.get("latitude")) or None,
                 lng=_float(rec.get("longitude")) or None,
                 geo_approx=(not rec["accurateLocation"]) if isinstance(rec.get("accurateLocation"), bool) else None,
-                image_url=_str(rec.get("thumbnailImage")),
+                image_url=_str(rec.get("thumbnailImage")), image_urls=_photos(rec),
                 floor=_str(rec.get("floor")), total_floors=_int(rec.get("totalFloor")),
                 facing=_str(rec.get("facingDesc")), furnishing=FURNISHING.get(rec.get("furnishing")),
                 age=f"{rec['propertyAge']} years" if rec.get("propertyAge") not in (None, "") else None,

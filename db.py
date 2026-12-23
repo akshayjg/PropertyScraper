@@ -30,7 +30,9 @@ CREATE TABLE IF NOT EXISTS settings (key PRIMARY KEY, value);
 CREATE TABLE IF NOT EXISTS rera_cache (name PRIMARY KEY, result_json, fetched);
 CREATE TABLE IF NOT EXISTS commute (portal, listing_id, office, minutes, PRIMARY KEY (portal, listing_id, office));
 CREATE TABLE IF NOT EXISTS site_health (site PRIMARY KEY, last_run, last_count, status, last_error);
+CREATE TABLE IF NOT EXISTS photos (portal, listing_id, files_json, fetched, PRIMARY KEY (portal, listing_id));
 """
+JSON_COLS = ("amenities", "image_urls")
 
 
 def _now() -> str:
@@ -64,7 +66,8 @@ def connect(path: str) -> sqlite3.Connection:
 
 def upsert_listing(conn, l: Listing, now: str) -> bool:
     row = asdict(l)
-    row["amenities"] = json.dumps(row["amenities"], ensure_ascii=False)
+    for k in JSON_COLS:
+        row[k] = None if row[k] is None else json.dumps(row[k], ensure_ascii=False)
     old = conn.execute("SELECT price_inr FROM listings WHERE portal=? AND listing_id=?",
                        (l.portal, l.listing_id)).fetchone()
     if old is None:
@@ -136,9 +139,32 @@ def set_health(conn, site, status, count=None, error=None, now=None) -> None:
 
 def _row(r) -> dict:
     d = dict(r)
-    if "amenities" in d:
-        d["amenities"] = json.loads(d["amenities"] or "[]")
+    for k in JSON_COLS + ("photo_files",):
+        if k in d:
+            d[k] = json.loads(d[k] or "[]")
     return d
+
+
+def stored_image_urls(conn, portal, listing_id):
+    """The photo list saved for a listing, or None when it was never looked up."""
+    r = conn.execute("SELECT image_urls FROM listings WHERE portal=? AND listing_id=?", (portal, listing_id)).fetchone()
+    return None if r is None or r[0] is None else json.loads(r[0])
+
+
+def photos_pending(conn, portal, limit=20) -> list[tuple[str, list[str]]]:
+    """Listings with photo links but no downloaded copies yet: starred first, then newest."""
+    rows = conn.execute(
+        "SELECT l.listing_id, l.image_urls FROM listings l"
+        " LEFT JOIN photos p ON p.portal=l.portal AND p.listing_id=l.listing_id"
+        " LEFT JOIN shortlist s ON s.portal=l.portal AND s.listing_id=l.listing_id"
+        " WHERE l.portal=? AND p.listing_id IS NULL AND l.image_urls IS NOT NULL AND l.image_urls != '[]'"
+        " ORDER BY coalesce(s.starred, 0) DESC, l.last_seen DESC LIMIT ?", (portal, limit)).fetchall()
+    return [(r[0], json.loads(r[1])) for r in rows]
+
+
+def save_photos(conn, portal, listing_id, files) -> None:
+    conn.execute("INSERT OR REPLACE INTO photos VALUES (?,?,?,?)", (portal, listing_id, json.dumps(files), _now()))
+    conn.commit()
 
 
 def query_listings(conn, *, city, mode, property_type=None, bhk=(), localities=(), budget_max=None,
@@ -161,8 +187,9 @@ def query_listings(conn, *, city, mode, property_type=None, bhk=(), localities=(
         where.append(f"l.portal IN ({','.join('?' * len(sites))})"); args += list(sites)
     sql = (f"SELECT l.*, (SELECT p.price_inr FROM price_history p WHERE p.portal=l.portal AND"
            f" p.listing_id=l.listing_id ORDER BY p.seen_at DESC, p.rowid DESC LIMIT 1 OFFSET 1) AS prev_price"
-           f", s.starred, s.status, s.note FROM listings l LEFT JOIN shortlist s"
+           f", s.starred, s.status, s.note, ph.files_json AS photo_files FROM listings l LEFT JOIN shortlist s"
            f" ON s.portal=l.portal AND s.listing_id=l.listing_id"
+           f" LEFT JOIN photos ph ON ph.portal=l.portal AND ph.listing_id=l.listing_id"
            f" WHERE {' AND '.join(where)} ORDER BY l.last_seen DESC LIMIT ?")
     return [_row(r) for r in conn.execute(sql, args + [limit])]
 

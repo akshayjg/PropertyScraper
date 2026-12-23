@@ -31,3 +31,6 @@ About 16 GETs (robots.txt, home, city page, Koramangala page, three JS files, on
 - Page address: `/bangalore/pg-in-<location>/<property-name>/<link>`, using the site's own slug rule, which keeps a trailing `-` when the name ends in a space.
 - **Never read:** `EmailId`, `ContactNumber`. `SimilarProperties` and `TrendingProperties` (other areas) are ignored.
 - Smoke (live): Koramangala 29 rooms and HSR Layout 36 rooms, all with prices. The HSR results include nearby Madivala, as the site groups them. 4 requests, no blocks.
+
+## Photos
+Each search record has `Images[]` (`Image`, `TileImage`, `SmallImage`, sorted by `SortOrder`). `Image` is 560×340, the largest Colive serves.

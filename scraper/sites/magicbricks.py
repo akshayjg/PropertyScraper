@@ -42,6 +42,7 @@ FIELDS = {  # Listing field <- MagicBricks key (allow-list; nothing else is read
     "tenant_preference": "tenantsPreference",
 }
 IMAGE_KEYS = ("image", "propertyImageNew", "wapImgUrl1", "allImgPath")  # first photo found wins
+GALLERY_KEY = "allImgPath"  # every photo, 1080x470
 INT_FIELDS = {"bhk": "bedroomD", "price_inr": "price", "total_floors": "floors", "maintenance_inr": "maintenanceCharges"}
 FLOAT_FIELDS = {"lat": "pmtLat", "lng": "pmtLong"}
 LOCALITY_POINT = "ltcoordGeo"  # "lat,lng" of the locality, used when the listing has no point
@@ -185,6 +186,7 @@ def parse(rec, query: SearchQuery) -> Listing:
         if isinstance(v, str) and v.startswith("http"):
             l.image_url = v
             break
+    l.image_urls = [u for u in rec.get(GALLERY_KEY) or [] if isinstance(u, str) and u.startswith("http")]
     return l
 
 

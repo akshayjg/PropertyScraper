@@ -195,6 +195,21 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .close:hover { background: #eceef2; }
 .close svg { width: 14px; height: 14px; }
 .detail img { display: block; width: calc(100% + 56px); max-width: none; margin: 0 -28px; aspect-ratio: 3 / 2; object-fit: cover; background: var(--subtle); }
+/* photo gallery: full bleed 3:2 like the single photo it replaces; white round controls sit on the photo (Rest shadow) */
+.gallery { position: relative; margin: 0 -28px; background: var(--subtle); }
+.gallery-track { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.gallery-track::-webkit-scrollbar { display: none; }
+.gallery-track:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.detail .gallery img { flex: 0 0 100%; width: 100%; margin: 0; scroll-snap-align: start; }
+.gallery-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 36px; height: 36px; border: 0; border-radius: 50%; background: #fff; color: var(--ink); box-shadow: var(--shadow-1); display: grid; place-items: center; cursor: pointer; opacity: .92; }
+.gallery-nav:hover { opacity: 1; }
+.gallery-nav[hidden] { display: none; }
+.gallery-nav:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.gallery-nav svg { width: 14px; height: 14px; }
+.gallery-nav.prev { left: 12px; }
+.gallery-nav.next { right: 12px; }
+.gallery-nav.next svg { transform: scaleX(-1); }
+.gallery-count { position: absolute; right: 12px; bottom: 12px; padding: 2px 10px; border-radius: 999px; background: #fff; box-shadow: var(--shadow-1); font-size: 13px; font-weight: 600; }
 .detail .price { font-size: 26px; margin: 18px 0 4px; }
 .detail dl { display: grid; grid-template-columns: max-content 1fr; gap: 10px 20px; margin: 18px 0; padding: 16px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 14.5px; }
 .detail dt { color: var(--muted); }

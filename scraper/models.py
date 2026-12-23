@@ -47,7 +47,9 @@ class Listing:
     lat: float | None = None
     lng: float | None = None
     geo_approx: bool | None = None  # True when the point is the locality's centre, not the building
-    image_url: str | None = None
+    image_url: str | None = None  # the card's small photo
+    # full-size photos in the site's order; None = not looked up yet (sites that need the listing's own page)
+    image_urls: list[str] | None = field(default_factory=list)
     description: str | None = None
     commercial_subtype: str | None = None
     scraped_at: str | None = None
