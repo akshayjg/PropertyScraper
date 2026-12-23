@@ -1,6 +1,12 @@
-# India Property Scraper
+# Property Scraper
+
+[![Tests](https://github.com/akshayjg/PropertyScraper/actions/workflows/tests.yml/badge.svg)](https://github.com/akshayjg/PropertyScraper/actions/workflows/tests.yml)
+[![Python 3.12](https://img.shields.io/badge/python-3.12-blue)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A personal tool that collects flats, houses, plots and PG rooms for sale or rent from Indian property websites. It stores them in one local database and shows them on a local web page with photos and a map.
+
+It ranks every listing against the median for its area, merges the same flat posted on several sites, keeps price history, and estimates rental yield, commute and nearest metro. It never stores the people behind a listing. Everything runs on your own machine: FastAPI, SQLite and a plain HTML/JS page with no build step.
 
 **Cities:** Bengaluru, Pune, Hyderabad, Chennai, Mumbai. A site that doesn't cover the chosen city is greyed out.
 
@@ -35,14 +41,18 @@ The data is for personal research and isn't republished. Scraped data (`data/`) 
 - **No personal data.** Owner, agent or broker names, phone numbers, emails and profile links are never stored. Fields are copied from an approved list only, and descriptions and saved debug pages are scrubbed before they're written. Debug pages delete themselves after 14 days.
 - **Resumable.** Progress is saved after every page. If a scrape is interrupted (the app closed, or the PC slept) or a site blocked it, press **Scrape** again with the same search and sites: it continues from the last saved page instead of starting over.
 
-## Setup (Windows)
+## Setup
+
+Needs Python 3.12. No browser install is needed: every site works over plain HTTP (`curl_cffi` with a Chrome fingerprint).
 
 ```powershell
+git clone https://github.com/akshayjg/PropertyScraper.git
+cd PropertyScraper
 py -3.12 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 ```
 
-No browser install is needed for phase 1: MagicBricks works with plain HTTP (`curl_cffi` with a Chrome fingerprint).
+On macOS or Linux, use `python3.12 -m venv .venv` and `.venv/bin/python` instead of `.venv\Scripts\python`, here and below.
 
 ## Run
 
@@ -52,17 +62,17 @@ No browser install is needed for phase 1: MagicBricks works with plain HTTP (`cu
 
 Then open <http://127.0.0.1:8000>. The app only listens on your own machine.
 
-1. Choose the city, **Buy** or **Rent**, the property type, BHK and areas. Budget only filters what's shown on screen, so the price comparisons stay fair.
-2. Tick the sites, and pick a depth:
-   - **Quick look:** 3 pages per site, about 15 seconds.
+1. In the filter bar, choose the city, **Buy** or **Rent**, the property type, BHK and areas. **Budget** only filters what's shown on screen, so the price comparisons stay fair.
+2. Open **All sites** to untick sites and pick how deep to go:
+   - **Quick:** 3 pages per site, about 15 seconds.
    - **Standard:** 50 pages per site, about 5 minutes.
    - **Everything:** no page limit. Wide searches can take hours.
-3. Press **Scrape**. Results already saved show at once, and new ones stream in as each page arrives.
+3. Press **Scrape**. Results already saved show at once, and new ones stream in as each page arrives. The map beside the list shows a price pin for each listing (on a phone, tap **Show map**).
 4. Click a card to see full details, the price history, and a link to the listing. **Export CSV** downloads what's on screen.
 
 A narrow search is fast. "1 BHK flat for rent in Koramangala" is about 2 pages and takes about 10 seconds.
 
-Searches can be bookmarked: `http://127.0.0.1:8000/?mode=rent&type=flat&bhk=1&loc=Koramangala&depth=quick`.
+Searches can be bookmarked: `http://127.0.0.1:8000/?city=bengaluru&mode=rent&type=flat&bhk=1&loc=Koramangala&depth=quick`.
 
 ### Deal score
 Each listing is compared with the **median of everything stored** for the same area, Buy or Rent, and property type:
@@ -78,7 +88,7 @@ The same flat is often posted by several brokers, or on several sites. Listings 
 The rules lean towards **not** merging. One known limit: in a new project or a plot layout, two different units with the same size and price can't be told apart, so they're shown as one.
 
 ### Shortlist and notes
-Click the star on a card to shortlist it, and tick **Starred only** to see just those. In the detail panel you can set a status (to visit, visited, contacted, rejected) and keep notes.
+Click the star on a card to shortlist it, and tick **Saved only** to see just those. In the detail panel you can set a status (to visit, visited, contacted, rejected) and keep notes.
 
 ### Rental yield, days on market and paperwork
 - **Flats and houses for sale** show an estimated rent and gross yield. These come from rentals of the same type and BHK in the same area, at least 3 of them. Scrape both Buy and Rent for an area to get them. **Highest rental yield** sorts by it.
@@ -91,7 +101,7 @@ Click the star on a card to shortlist it, and tick **Starred only** to see just 
 - **Approximate pins:** dashed, hollow map pins mean the site only gave the area's centre, not the building. Overlapping pins are grouped into a number.
 
 ### RERA (Karnataka)
-For a project in Bengaluru you're buying into, the detail panel has **Check on RERA**. It looks the project up on rera.karnataka.gov.in: registration number, promoter, status and promised completion. Each lookup downloads a few MB, so it only runs when you ask, and results are saved.
+For a project in Bengaluru you're buying into, the detail panel has a **Check "&lt;project&gt;" on RERA** button. It looks the project up on rera.karnataka.gov.in: registration number, promoter, status and promised completion. Each lookup downloads a few MB, so it only runs when you ask, and results are saved.
 
 ### Saved searches and alerts
 1. Set up a search and press **Save search**.
