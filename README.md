@@ -8,6 +8,10 @@ A personal tool that collects flats, houses, plots and PG rooms for sale or rent
 
 It ranks every listing against the median for its area, merges the same flat posted on several sites, keeps price history, and estimates rental yield, commute and nearest metro. It never stores the people behind a listing. Everything runs on your own machine: FastAPI, SQLite and a plain HTML/JS page with no build step.
 
+![Flats for sale in Bengaluru: photo cards ranked by how far below the area median they are, with price pins on a map](docs/screenshots/results.png)
+
+<sub>Screenshots use made-up sample listings and drawn photos, not scraped data.</sub>
+
 **Cities:** Bengaluru, Pune, Hyderabad, Chennai, Mumbai. A site that doesn't cover the chosen city is greyed out.
 
 | Site | Buy | Rent | Cities | Notes |
@@ -87,6 +91,16 @@ The same flat is often posted by several brokers, or on several sites. Listings 
 
 The rules lean towards **not** merging. One known limit: in a new project or a plot layout, two different units with the same size and price can't be told apart, so they're shown as one.
 
+### Photos
+Every listing's full-size photos are saved to your disk (up to 20 per listing), and the detail panel shows them as a gallery you can swipe, click or move through with the arrow keys.
+
+![The detail panel: a photo gallery at 1 of 8, then the listing's facts](docs/screenshots/detail.png)
+
+- **Where they come from:** MagicBricks, NoBroker and Colive list every photo in their search results. Square Yards and RealEstateIndia only show them on the listing's own page, so the scraper opens each *new* listing once (about 5 seconds each, at the polite pace). A first scrape of those two sites takes much longer; later scrapes only open listings they haven't seen. CommonFloor's listing pages have one photo, fetched at 655×525.
+- **Downloading** happens in the background while the app is open, one photo at a time per image server, starred listings first, then the newest. Scrapes don't wait for it, and it carries on where it stopped the next time you start the app. Until a listing's photos are saved, the gallery shows them from the site.
+- **Disk:** about 0.5–1 MB per listing, so a few thousand listings take a few GB in `data/photos/`. Downloading pauses when the disk has under 2 GB free.
+- An image server that blocks us is left alone until the next start. Its listings keep showing photos from the site.
+
 ### Shortlist and notes
 Click the star on a card to shortlist it, and tick **Saved only** to see just those. In the detail panel you can set a status (to visit, visited, contacted, rejected) and keep notes.
 
@@ -123,6 +137,7 @@ Apart from the property sites, the app contacts these free services, only when y
 | OpenStreetMap Overpass | Metro station list | A box around the city |
 | OSRM | Drive times | Your office point and listing points |
 | Telegram / your SMTP server | Alerts | The alert text |
+| The sites' image servers | Saving photos | Requests for the photos of listings you scraped |
 
 ### Without the web page
 
@@ -137,6 +152,7 @@ Apart from the property sites, the app contacts these free services, only when y
 |---|---|
 | `data/listings.db` | SQLite: listings, price history, jobs, per-page progress, site health |
 | `data/logs/job_<id>.log` | Per-job log: listings per page, warnings, blocks |
+| `data/photos/<site>/<listing>/` | Downloaded full-size photos, numbered in the site's order |
 | `data/raw/<site>/` | Scrubbed pages saved when parsing fails, a page comes back empty, or a site blocks us. Auto-deleted after 14 days. |
 | `data/sample_listings.csv` | Sample export (git-ignored) |
 | `docs/sites/<site>.md` | Per-site notes: API or HTML, protection seen, codes, what broke |
@@ -150,6 +166,7 @@ Apart from the property sites, the app contacts these free services, only when y
    - `search_key(query, locality)`, `iter_pages(query, fetcher, start, locality=None)` (yields `(page_no, Page)`), and `parse(record, query) -> Listing`.
    - Never touch the network directly. Use `fetcher.get(url, params=...)`, which handles pacing, robots and blocks.
    - Copy fields by allow-list only, and run free text through `scrub_text`.
+   - Put the full-size photo links in `image_urls`. If they're only on the listing's own page, set `image_urls=None` in `parse` and add `detail_photos(listing, fetcher) -> list[str]`; the runner calls it once per new listing.
 3. **Add the site's city codes** to `scraper/cities.py`.
 4. **Register the module** in `scraper/sites/__init__.py`.
 5. **Save 2–3 scrubbed pages** as fixtures in `tests/fixtures/<site>/`, and write parser tests like `tests/test_magicbricks.py`.
